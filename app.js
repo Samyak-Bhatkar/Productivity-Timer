@@ -42,6 +42,8 @@
   let lastRunningKey = null;
   let activeQuote = null;
   let pendingRankChange = null;
+  let idleSinceMs = Date.now();
+  let lastIdleNudgeAt = 0;
 
   function pickRandomQuote(exclude) {
     const list = Array.isArray(state.settings.quotes) ? state.settings.quotes.filter(Boolean) : [];
@@ -339,6 +341,20 @@
     } else {
       flushPendingRankPopup();
       renderDialTimeOnly();
+    }
+
+    if (state.timer.status === 'idle' && !state.timer.ringing) {
+      const idleMins = Number(state.settings.idleReminderMinutes) || 0;
+      if (idleMins > 0 && state.settings.notificationsEnabled) {
+        const ref = lastIdleNudgeAt || idleSinceMs;
+        if (now - ref >= idleMins * 60000) {
+          lastIdleNudgeAt = now;
+          sendNotification('Grand Dial', 'Still idle — start a focus session or take a break.', false);
+        }
+      }
+    } else {
+      idleSinceMs = now;
+      lastIdleNudgeAt = 0;
     }
   }
 
@@ -1060,6 +1076,7 @@
     $('set-dark-running').checked = s.darkModeRunning;
     $('set-notif-enabled').checked = s.notificationsEnabled;
     $('set-reminder').value = s.reminderMinutes;
+    $('set-idle-reminder').value = s.idleReminderMinutes;
     $('set-week-start').value = s.weekStart;
     $('set-daily-goal').value = s.dailyGoalHours;
     $('set-casual-mode').checked = Boolean(s.casualMode);
@@ -1204,6 +1221,11 @@
     $('set-hour-format').addEventListener('change', (e) => applyPatch({ hourFormat: e.target.value }));
     $('set-dark-running').addEventListener('change', (e) => applyPatch({ darkModeRunning: e.target.checked }));
     $('set-reminder').addEventListener('change', (e) => applyPatch({ reminderMinutes: e.target.value }));
+    $('set-idle-reminder').addEventListener('change', (e) => {
+      idleSinceMs = Date.now();
+      lastIdleNudgeAt = 0;
+      applyPatch({ idleReminderMinutes: e.target.value });
+    });
     $('set-week-start').addEventListener('change', (e) => applyPatch({ weekStart: e.target.value }));
     $('set-daily-goal').addEventListener('change', (e) => applyPatch({ dailyGoalHours: e.target.value }));
     $('set-casual-mode').addEventListener('change', (e) => {

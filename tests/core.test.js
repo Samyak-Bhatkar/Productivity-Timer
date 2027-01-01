@@ -415,9 +415,11 @@ test('Ranking: starting hours excluded; casualMode and lastRank sanitized', () =
   assert.strictEqual(m.rank.rank, 0);
   assert.strictEqual(m.rank.last7Minutes, 0);
 
-  const sanitized = C.sanitizeSettings({ casualMode: true });
+  const sanitized = C.sanitizeSettings({ casualMode: true, idleReminderMinutes: 25 });
   assert.strictEqual(sanitized.casualMode, true);
+  assert.strictEqual(sanitized.idleReminderMinutes, 25);
   assert.strictEqual(C.sanitizeSettings({}).casualMode, false);
+  assert.strictEqual(C.sanitizeSettings({}).idleReminderMinutes, 15);
 
   const raw = JSON.parse(C.exportPayload(s));
   assert.strictEqual(raw.meta.lastRank, null);
