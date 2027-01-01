@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8ebcd"/>
+      <stop offset="50%" stop-color="#d4b483"/>
+      <stop offset="100%" stop-color="#8f6f3f"/>
+    </linearGradient>
+    <radialGradient id="face" cx="50%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#1d1a16"/>
+      <stop offset="100%" stop-color="#030303"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#000"/>
+  <circle cx="64" cy="64" r="48" fill="url(#face)" stroke="url(#rim)" stroke-width="5"/>
+  <circle cx="64" cy="64" r="40" fill="none" stroke="#d4b483" stroke-opacity="0.3" stroke-width="1"/>
+  <line x1="64" y1="28" x2="64" y2="34" stroke="#f8ebcd" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="64" y1="94" x2="64" y2="100" stroke="#f8ebcd" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="28" y1="64" x2="34" y2="64" stroke="#f8ebcd" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="94" y1="64" x2="100" y2="64" stroke="#f8ebcd" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="64" y1="64" x2="64" y2="40" stroke="#f8ebcd" stroke-width="3" stroke-linecap="round"/>
+  <line x1="64" y1="64" x2="82" y2="70" stroke="#d4b483" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="64" cy="64" r="3.5" fill="#f8ebcd"/>
+</svg>
