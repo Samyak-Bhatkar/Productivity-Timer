@@ -13,6 +13,7 @@ import {
   doc,
   getDoc,
   getFirestore,
+  onSnapshot,
   setDoc,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
@@ -28,6 +29,22 @@ const firebaseConfig = {
 
 const MAX_DATA_JSON_BYTES = 900000;
 const DEBOUNCE_MS = 1500;
+const TIMER_DEBOUNCE_MS = 120;
+const DEVICE_ID_KEY = 'grand_dial_device_id';
+
+function getDeviceId() {
+  try {
+    let id = window.localStorage.getItem(DEVICE_ID_KEY);
+    if (!id) {
+      id = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      window.localStorage.setItem(DEVICE_ID_KEY, id);
+    }
+    return id.slice(0, 48);
+  } catch (_) {
+    return `dev_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+const DEVICE_ID = getDeviceId();
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -37,6 +54,8 @@ provider.setCustomParameters({ prompt: 'select_account' });
 
 let currentUser = null;
 let uploadTimer = null;
+let timerUploadHandle = null;
+let unsubTimerSync = null;
 let syncing = false;
 let lastSyncedAt = null;
 
@@ -73,6 +92,59 @@ function updateButton() {
 
 function backupRef(uid) {
   return doc(db, 'users', uid, 'backups', 'state');
+}
+
+function timerSyncRef(uid) {
+  return doc(db, 'users', uid, 'sync', 'timer');
+}
+
+async function uploadTimerState() {
+  if (!currentUser || !window.GDAppCloud || !window.GDAppCloud.getTimerSyncDoc) return;
+  const payload = window.GDAppCloud.getTimerSyncDoc(DEVICE_ID);
+  if (!payload) return;
+  try {
+    await setDoc(timerSyncRef(currentUser.uid), payload);
+  } catch (err) {
+    window.GDAppCloud.setCloudWarning(`Cloud timer sync paused: ${err && err.message ? err.message : 'offline or denied'}`);
+  }
+}
+
+function scheduleTimerUpload() {
+  if (!currentUser) return;
+  if (timerUploadHandle) clearTimeout(timerUploadHandle);
+  timerUploadHandle = setTimeout(() => {
+    timerUploadHandle = null;
+    uploadTimerState();
+  }, TIMER_DEBOUNCE_MS);
+}
+
+function stopTimerListener() {
+  if (unsubTimerSync) {
+    try { unsubTimerSync(); } catch (_) {}
+    unsubTimerSync = null;
+  }
+  if (timerUploadHandle) {
+    clearTimeout(timerUploadHandle);
+    timerUploadHandle = null;
+  }
+}
+
+function startTimerListener(uid) {
+  stopTimerListener();
+  unsubTimerSync = onSnapshot(
+    timerSyncRef(uid),
+    (snap) => {
+      if (!snap.exists() || !window.GDAppCloud || !window.GDAppCloud.applyRemoteTimer) return;
+      const data = snap.data();
+      if (!data || data.updatedBy === DEVICE_ID) return;
+      window.GDAppCloud.applyRemoteTimer(data);
+    },
+    (err) => {
+      if (window.GDAppCloud) {
+        window.GDAppCloud.setCloudWarning(`Cloud timer sync paused: ${err && err.message ? err.message : 'offline or denied'}`);
+      }
+    }
+  );
 }
 
 async function uploadState() {
@@ -142,8 +214,11 @@ async function pullAndMerge() {
   }
 }
 
-window.__GD_ON_PERSIST__ = () => {
+window.__GD_ON_PERSIST__ = (state, opts) => {
   scheduleUpload();
+  if (!opts || opts.syncTimer !== false) {
+    scheduleTimerUpload();
+  }
 };
 
 const btn = authBtn();
@@ -168,6 +243,7 @@ if (btn) {
       clearTimeout(uploadTimer);
       uploadTimer = null;
     }
+    stopTimerListener();
     await signOut(auth).catch(() => {});
   });
 }
@@ -180,11 +256,13 @@ onAuthStateChanged(auth, (user) => {
       clearTimeout(uploadTimer);
       uploadTimer = null;
     }
+    stopTimerListener();
     updateButton();
     return;
   }
   updateButton();
   pullAndMerge();
+  startTimerListener(currentUser.uid);
 });
 
 window.addEventListener('online', () => {

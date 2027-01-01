@@ -234,6 +234,10 @@
         ringing: false,
         ringingMode: null,
         ringingReason: null, // 'complete' | 'test'
+        ringingSessionId: null,
+        lastStoppedSessionId: null,
+        lastStoppedAt: null,
+        syncUpdatedAt: 0,
       },
       statsRange: '30d', // '7d' | '30d' | 'year' | 'all'
       statsScope: 'project', // 'project' | 'all'
@@ -316,6 +320,10 @@
         ringing: Boolean(rt.ringing),
         ringingMode: VALID_MODES.includes(rt.ringingMode) ? rt.ringingMode : null,
         ringingReason: rt.ringingReason === 'test' || rt.ringingReason === 'complete' ? rt.ringingReason : null,
+        ringingSessionId: typeof rt.ringingSessionId === 'string' && rt.ringingSessionId.length <= 80 ? rt.ringingSessionId : null,
+        lastStoppedSessionId: typeof rt.lastStoppedSessionId === 'string' && rt.lastStoppedSessionId.length <= 80 ? rt.lastStoppedSessionId : null,
+        lastStoppedAt: typeof rt.lastStoppedAt === 'number' && Number.isFinite(rt.lastStoppedAt) ? rt.lastStoppedAt : null,
+        syncUpdatedAt: typeof rt.syncUpdatedAt === 'number' && Number.isFinite(rt.syncUpdatedAt) ? rt.syncUpdatedAt : 0,
       },
       statsRange: ['7d', '30d', 'year', 'all'].includes(parsed.statsRange) ? parsed.statsRange : '30d',
       statsScope: ['project', 'all'].includes(parsed.statsScope) ? parsed.statsScope : 'project',
@@ -359,6 +367,7 @@
       t.sessionProjectId = state.selectedProjectId;
     }
     state.meta.updatedAt = nowMs;
+    t.syncUpdatedAt = nowMs;
     return { state, changed: true };
   }
 
@@ -389,6 +398,7 @@
     t.remainingMs = rem;
     t.endAt = null;
     state.meta.updatedAt = nowMs;
+    t.syncUpdatedAt = nowMs;
     return { state, changed: true };
   }
 
@@ -404,6 +414,7 @@
     t.sessionProjectId = null;
     t.reminderFired = false;
     state.meta.updatedAt = nowMs;
+    t.syncUpdatedAt = nowMs;
     return { state, changed: true, aborted };
   }
 
@@ -433,6 +444,7 @@
     t.sessionProjectId = null;
     t.reminderFired = false;
     state.meta.updatedAt = nowMs;
+    t.syncUpdatedAt = nowMs;
     return { state, changed: true, aborted };
   }
 
@@ -443,11 +455,16 @@
   }
 
   function stopAlarm(state, nowMs) {
-    if (!state.timer.ringing) return { state, changed: false };
-    state.timer.ringing = false;
-    state.timer.ringingMode = null;
-    state.timer.ringingReason = null;
+    const t = state.timer;
+    if (!t.ringing) return { state, changed: false };
+    t.lastStoppedSessionId = t.ringingSessionId || t.lastStoppedSessionId || null;
+    t.lastStoppedAt = nowMs;
+    t.ringing = false;
+    t.ringingMode = null;
+    t.ringingReason = null;
+    t.ringingSessionId = null;
     state.meta.updatedAt = nowMs;
+    t.syncUpdatedAt = nowMs;
     return { state, changed: true };
   }
 
@@ -456,7 +473,9 @@
     state.timer.ringing = true;
     state.timer.ringingMode = state.timer.mode;
     state.timer.ringingReason = 'test';
+    state.timer.ringingSessionId = makeId('test', nowMs);
     state.meta.updatedAt = nowMs;
+    state.timer.syncUpdatedAt = nowMs;
     return { state, changed: true };
   }
 
@@ -554,15 +573,22 @@
     t.sessionProjectId = null;
     t.reminderFired = false;
 
-    // Trigger alarm (do not double-start if already ringing)
-    if (!t.ringing) {
-      t.ringing = true;
-      t.ringingMode = finishedMode;
-      t.ringingReason = 'complete';
-      events.alarmStarted = true;
-    } else {
-      t.ringingMode = finishedMode;
-      t.ringingReason = 'complete';
+    // Trigger alarm ONLY if this session wasn't already stopped on another device
+    const alreadyStopped =
+      Boolean(finishedSessionId && t.lastStoppedSessionId === finishedSessionId) ||
+      Boolean(t.lastStoppedAt && t.lastStoppedAt >= finishedAt);
+    if (!alreadyStopped) {
+      if (!t.ringing) {
+        t.ringing = true;
+        t.ringingMode = finishedMode;
+        t.ringingReason = 'complete';
+        t.ringingSessionId = finishedSessionId;
+        events.alarmStarted = true;
+      } else {
+        t.ringingMode = finishedMode;
+        t.ringingReason = 'complete';
+        t.ringingSessionId = finishedSessionId;
+      }
     }
 
     const shouldAutoStart =
@@ -582,6 +608,7 @@
     events.completedMode = finishedMode;
     events.changed = true;
     state.meta.updatedAt = nowMs;
+    t.syncUpdatedAt = nowMs;
     return events;
   }
 
@@ -1176,6 +1203,107 @@
     return Array.from(map.values()).sort((a, b) => a.endAt - b.endAt);
   }
 
+  function buildTimerSyncDoc(state, deviceId) {
+    const t = state.timer;
+    const clampMs = (v) => Math.max(0, Math.min(86400000, Math.round(Number(v) || 0)));
+    const safeId = (v) => (typeof v === 'string' && v.length > 0 ? v.slice(0, 80) : null);
+    return {
+      mode: VALID_MODES.includes(t.mode) ? t.mode : 'pomodoro',
+      status: t.status === 'running' || t.status === 'paused' ? t.status : 'idle',
+      plannedMs: clampMs(t.plannedMs),
+      remainingMs: clampMs(t.remainingMs),
+      endAt: t.status === 'running' && typeof t.endAt === 'number' && Number.isFinite(t.endAt) ? t.endAt : null,
+      sessionId: safeId(t.sessionId),
+      sessionProjectId: safeId(t.sessionProjectId),
+      selectedProjectId: typeof state.selectedProjectId === 'string' && state.selectedProjectId ? state.selectedProjectId.slice(0, 80) : NO_PROJECT_ID,
+      completedFocusInCycle: Math.max(0, Math.min(100, Math.floor(Number(t.completedFocusInCycle) || 0))),
+      sessionNumber: Math.max(1, Math.floor(Number(t.sessionNumber) || 1)),
+      ringing: Boolean(t.ringing),
+      ringingMode: VALID_MODES.includes(t.ringingMode) ? t.ringingMode : null,
+      ringingReason: t.ringingReason === 'complete' || t.ringingReason === 'test' ? t.ringingReason : null,
+      ringingSessionId: safeId(t.ringingSessionId),
+      lastStoppedSessionId: safeId(t.lastStoppedSessionId),
+      lastStoppedAt: typeof t.lastStoppedAt === 'number' && Number.isFinite(t.lastStoppedAt) ? t.lastStoppedAt : null,
+      updatedAt: Number(t.syncUpdatedAt) > 0 ? Number(t.syncUpdatedAt) : Date.now(),
+      updatedBy: String(deviceId || 'web').slice(0, 48),
+    };
+  }
+
+  function applyRemoteTimerDoc(state, remote, nowMs) {
+    const out = { applied: false, shouldStartAlarm: false, shouldStopAlarm: false };
+    if (!remote || typeof remote !== 'object') return out;
+    const remoteUpdated = Number(remote.updatedAt);
+    if (!Number.isFinite(remoteUpdated) || remoteUpdated <= 0) return out;
+    const localUpdated = Number(state.timer.syncUpdatedAt) || 0;
+    if (remoteUpdated <= localUpdated) return out;
+
+    const t = state.timer;
+    const prevRinging = Boolean(t.ringing);
+    const validIds = new Set([NO_PROJECT_ID, ...state.projects.map((p) => p.id)]);
+
+    // Merge stop markers monotonically so waking devices never re-ring an already-stopped alarm
+    const mergedStoppedAt =
+      typeof remote.lastStoppedAt === 'number' && Number.isFinite(remote.lastStoppedAt)
+        ? Math.max(t.lastStoppedAt || 0, remote.lastStoppedAt)
+        : t.lastStoppedAt;
+    const mergedStoppedId =
+      typeof remote.lastStoppedSessionId === 'string' && remote.lastStoppedSessionId
+        ? remote.lastStoppedSessionId
+        : t.lastStoppedSessionId;
+
+    const mode = VALID_MODES.includes(remote.mode) ? remote.mode : t.mode;
+    const status = remote.status === 'running' || remote.status === 'paused' ? remote.status : 'idle';
+    const plannedMs = Number.isFinite(Number(remote.plannedMs)) && Number(remote.plannedMs) > 0 ? Number(remote.plannedMs) : getModeDurationMs(state.settings, mode);
+    const endAt = status === 'running' && typeof remote.endAt === 'number' && Number.isFinite(remote.endAt) ? remote.endAt : null;
+    const remainingMs =
+      status === 'running' && endAt !== null
+        ? Math.max(0, Math.min(plannedMs, endAt - nowMs))
+        : Number.isFinite(Number(remote.remainingMs)) && Number(remote.remainingMs) >= 0
+          ? Math.min(plannedMs, Number(remote.remainingMs))
+          : plannedMs;
+
+    const remoteRinging = Boolean(remote.ringing);
+    const remoteRingId = typeof remote.ringingSessionId === 'string' ? remote.ringingSessionId : null;
+    const suppressedByStop =
+      (remoteRingId && remoteRingId === mergedStoppedId) ||
+      (mergedStoppedAt && remoteUpdated <= mergedStoppedAt && remoteRinging);
+
+    t.mode = mode;
+    t.status = status === 'running' && endAt === null ? 'paused' : status;
+    t.plannedMs = plannedMs;
+    t.remainingMs = remainingMs;
+    t.endAt = endAt;
+    t.sessionId = typeof remote.sessionId === 'string' ? remote.sessionId : null;
+    t.sessionProjectId = validIds.has(remote.sessionProjectId) ? remote.sessionProjectId : null;
+    t.completedFocusInCycle = Math.max(0, Math.min(100, Math.floor(Number(remote.completedFocusInCycle) || 0)));
+    t.sessionNumber = Math.max(1, Math.floor(Number(remote.sessionNumber) || 1));
+    t.reminderFired = false;
+    t.lastStoppedSessionId = mergedStoppedId;
+    t.lastStoppedAt = mergedStoppedAt;
+    t.syncUpdatedAt = remoteUpdated;
+
+    if (remoteRinging && !suppressedByStop) {
+      t.ringing = true;
+      t.ringingMode = VALID_MODES.includes(remote.ringingMode) ? remote.ringingMode : mode;
+      t.ringingReason = remote.ringingReason === 'test' ? 'test' : 'complete';
+      t.ringingSessionId = remoteRingId;
+    } else {
+      t.ringing = false;
+      t.ringingMode = null;
+      t.ringingReason = null;
+      t.ringingSessionId = null;
+    }
+
+    if (typeof remote.selectedProjectId === 'string' && validIds.has(remote.selectedProjectId)) {
+      state.selectedProjectId = remote.selectedProjectId;
+    }
+
+    out.applied = true;
+    if (prevRinging && !t.ringing) out.shouldStopAlarm = true;
+    else if (!prevRinging && t.ringing) out.shouldStartAlarm = true;
+    return out;
+  }
+
   return {
     DEFAULT_STORAGE_KEY,
     NO_PROJECT_ID,
@@ -1232,5 +1360,7 @@
     loadFromStorage,
     saveToStorage,
     mergeSessionLists,
+    buildTimerSyncDoc,
+    applyRemoteTimerDoc,
   };
 });

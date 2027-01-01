@@ -16,6 +16,28 @@ rules_version = '2';
 //   - projectCount: int (required, >= 0) - Number of projects in backup
 //   - updatedBy: string (required, max 32 chars) - Identifier for the device/client writing the backup
 //
+// Collection: users/{uid}/sync
+// Document ID: timer
+// Fields:
+//   - mode: string (required, enum: 'pomodoro' | 'shortBreak' | 'longBreak') - Active timer mode
+//   - status: string (required, enum: 'idle' | 'running' | 'paused') - Current timer state
+//   - plannedMs: number (required, 0..86400000) - Planned session duration in milliseconds
+//   - remainingMs: number (required, 0..86400000) - Remaining duration in milliseconds
+//   - endAt: number | null (required) - Target epoch timestamp when running, or null
+//   - sessionId: string | null (required, max 80 chars) - Active session identifier, or null
+//   - sessionProjectId: string | null (required, max 80 chars) - Active session project ID, or null
+//   - selectedProjectId: string (required, max 80 chars) - Currently selected project ID
+//   - completedFocusInCycle: int (required, 0..100) - Completed focus sessions in current cycle
+//   - sessionNumber: int (required, >= 1) - Sequential session number
+//   - ringing: bool (required) - Whether the alarm is currently ringing
+//   - ringingMode: string | null (required, enum: 'pomodoro' | 'shortBreak' | 'longBreak') - Mode that triggered alarm
+//   - ringingReason: string | null (required, enum: 'complete' | 'test') - Reason alarm is ringing
+//   - ringingSessionId: string | null (required, max 80 chars) - Session ID associated with alarm
+//   - lastStoppedSessionId: string | null (required, max 80 chars) - Most recently stopped alarm session ID
+//   - lastStoppedAt: number | null (required) - Epoch timestamp of last alarm stop, or null
+//   - updatedAt: number (required) - Epoch timestamp of last sync write
+//   - updatedBy: string (required, max 48 chars) - Identifier for the device/client writing the sync state
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -72,6 +94,58 @@ service cloud.firestore {
              data.updatedBy.size() <= 32;
     }
 
+    function isValidTimerSync(data) {
+      let allowedFields = [
+        'mode',
+        'status',
+        'plannedMs',
+        'remainingMs',
+        'endAt',
+        'sessionId',
+        'sessionProjectId',
+        'selectedProjectId',
+        'completedFocusInCycle',
+        'sessionNumber',
+        'ringing',
+        'ringingMode',
+        'ringingReason',
+        'ringingSessionId',
+        'lastStoppedSessionId',
+        'lastStoppedAt',
+        'updatedAt',
+        'updatedBy'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             data.mode in ['pomodoro', 'shortBreak', 'longBreak'] &&
+             data.status in ['idle', 'running', 'paused'] &&
+             data.plannedMs is number &&
+             data.plannedMs >= 0 &&
+             data.plannedMs <= 86400000 &&
+             data.remainingMs is number &&
+             data.remainingMs >= 0 &&
+             data.remainingMs <= 86400000 &&
+             (data.endAt == null || data.endAt is number) &&
+             (data.sessionId == null || (data.sessionId is string && data.sessionId.size() <= 80)) &&
+             (data.sessionProjectId == null || (data.sessionProjectId is string && data.sessionProjectId.size() <= 80)) &&
+             data.selectedProjectId is string &&
+             data.selectedProjectId.size() <= 80 &&
+             data.completedFocusInCycle is int &&
+             data.completedFocusInCycle >= 0 &&
+             data.completedFocusInCycle <= 100 &&
+             data.sessionNumber is int &&
+             data.sessionNumber >= 1 &&
+             data.ringing is bool &&
+             (data.ringingMode == null || data.ringingMode in ['pomodoro', 'shortBreak', 'longBreak']) &&
+             (data.ringingReason == null || data.ringingReason in ['complete', 'test']) &&
+             (data.ringingSessionId == null || (data.ringingSessionId is string && data.ringingSessionId.size() <= 80)) &&
+             (data.lastStoppedSessionId == null || (data.lastStoppedSessionId is string && data.lastStoppedSessionId.size() <= 80)) &&
+             (data.lastStoppedAt == null || data.lastStoppedAt is number) &&
+             data.updatedAt is number &&
+             data.updatedBy is string &&
+             data.updatedBy.size() <= 48;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -83,6 +157,16 @@ service cloud.firestore {
       allow get: if isOwner(uid) && docId == 'state';
       allow create: if isOwner(uid) && docId == 'state' && isValidBackupState(request.resource.data);
       allow update: if isOwner(uid) && docId == 'state' && isValidBackupState(request.resource.data);
+      allow list, delete: if false;
+    }
+
+    // Real-time timer sync document: only the owner may get, create, or update
+    // their own users/{uid}/sync/timer document. Listing and deleting are
+    // denied to prevent enumeration and accidental wipes.
+    match /users/{uid}/sync/{docId} {
+      allow get: if isOwner(uid) && docId == 'timer';
+      allow create: if isOwner(uid) && docId == 'timer' && isValidTimerSync(request.resource.data);
+      allow update: if isOwner(uid) && docId == 'timer' && isValidTimerSync(request.resource.data);
       allow list, delete: if false;
     }
 

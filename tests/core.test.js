@@ -497,6 +497,53 @@ test('Projects: toggleCompleteProject and CSV export escaping', () => {
   assert(csv.includes('"Algo, ""DP"" & Graphs"'));
 });
 
+test('Timer sync: builds doc, applies remote start/pause/stop, and never re-rings stopped alarm', () => {
+  const laptop = C.defaultState(BASE_TIME);
+  const phone = C.defaultState(BASE_TIME);
+
+  // Laptop starts a 60m focus session -> phone picks up exact endAt and sessionId
+  C.startTimer(laptop, BASE_TIME + 1000);
+  const startDoc = C.buildTimerSyncDoc(laptop, 'laptop');
+  assert.strictEqual(startDoc.status, 'running');
+  assert.strictEqual(startDoc.endAt, BASE_TIME + 1000 + 60 * 60000);
+
+  const r1 = C.applyRemoteTimerDoc(phone, startDoc, BASE_TIME + 5000);
+  assert.strictEqual(r1.applied, true);
+  assert.strictEqual(phone.timer.status, 'running');
+  assert.strictEqual(phone.timer.endAt, startDoc.endAt);
+  assert.strictEqual(phone.timer.sessionId, startDoc.sessionId);
+
+  // Laptop finishes and stops the alarm
+  const endMs = startDoc.endAt;
+  const ev = C.tickTimer(laptop, endMs);
+  assert(ev.alarmStarted);
+  assert(ev.completedSession);
+  const finishedId = ev.completedSession.id;
+  C.stopAlarm(laptop, endMs + 4000);
+  const stopDoc = C.buildTimerSyncDoc(laptop, 'laptop');
+  assert.strictEqual(stopDoc.ringing, false);
+  assert.strictEqual(stopDoc.lastStoppedSessionId, finishedId);
+
+  // Phone wakes up late AFTER the alarm was stopped -> receives stopDoc, MUST NOT ring
+  const r2 = C.applyRemoteTimerDoc(phone, stopDoc, endMs + 60000);
+  assert.strictEqual(r2.applied, true);
+  assert.strictEqual(phone.timer.ringing, false);
+  assert.strictEqual(r2.shouldStartAlarm, false);
+
+  // Stale doc with older updatedAt is ignored
+  const rStale = C.applyRemoteTimerDoc(phone, startDoc, endMs + 65000);
+  assert.strictEqual(rStale.applied, false);
+
+  // Even if phone ran tickTimer locally after stop marker arrived, it logs session once without ringing
+  const phoneLate = C.defaultState(BASE_TIME);
+  C.startTimer(phoneLate, BASE_TIME + 1000);
+  phoneLate.timer.lastStoppedSessionId = phoneLate.timer.sessionId;
+  phoneLate.timer.lastStoppedAt = endMs + 4000;
+  const lateEv = C.tickTimer(phoneLate, endMs + 10000);
+  assert.strictEqual(lateEv.alarmStarted, false);
+  assert.strictEqual(phoneLate.timer.ringing, false);
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed, ${failed.length} failed.`);
 if (failed.length > 0) process.exit(1);

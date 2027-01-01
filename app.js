@@ -71,7 +71,7 @@
     }
   } catch (_) {}
 
-  function persist(broadcast = true) {
+  function persist(broadcast = true, syncTimer = true) {
     const res = C.saveToStorage(window.localStorage, STORAGE_KEY, state);
     if (!res.ok) {
       storageWarning = res.warning;
@@ -82,7 +82,7 @@
       try { bc.postMessage({ t: Date.now() }); } catch (_) {}
     }
     if (typeof window.__GD_ON_PERSIST__ === 'function') {
-      try { window.__GD_ON_PERSIST__(state); } catch (_) {}
+      try { window.__GD_ON_PERSIST__(state, { syncTimer }); } catch (_) {}
     }
     renderBanners();
   }
@@ -1448,6 +1448,19 @@
         sessionCount: state.sessions.length,
         projectCount: state.projects.length,
       };
+    },
+    getTimerSyncDoc(deviceId) {
+      return C.buildTimerSyncDoc(state, deviceId);
+    },
+    applyRemoteTimer(remote) {
+      const res = C.applyRemoteTimerDoc(state, remote, Date.now());
+      if (!res.applied) return res;
+      if (res.shouldStopAlarm) haltAlarmEffects();
+      else if (res.shouldStartAlarm) beginAlarmEffects(state.timer.ringingMode, state.timer.ringingReason);
+      C.saveToStorage(window.localStorage, STORAGE_KEY, state);
+      syncFocusSound();
+      renderAll();
+      return res;
     },
     mergeCloudPayload(dataJson) {
       const res = C.validateImportPayload(dataJson);
