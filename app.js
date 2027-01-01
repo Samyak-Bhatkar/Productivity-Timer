@@ -71,7 +71,7 @@
     }
   } catch (_) {}
 
-  function persist(broadcast = true, syncTimer = true) {
+  function persist(broadcast = true, syncTimer = true, cancelPush = false) {
     const res = C.saveToStorage(window.localStorage, STORAGE_KEY, state);
     if (!res.ok) {
       storageWarning = res.warning;
@@ -82,7 +82,7 @@
       try { bc.postMessage({ t: Date.now() }); } catch (_) {}
     }
     if (typeof window.__GD_ON_PERSIST__ === 'function') {
-      try { window.__GD_ON_PERSIST__(state, { syncTimer }); } catch (_) {}
+      try { window.__GD_ON_PERSIST__(state, { syncTimer, cancelPush }); } catch (_) {}
     }
     renderBanners();
   }
@@ -221,9 +221,11 @@
       handleStopAlarm();
       return;
     }
+    let cancelPush = false;
     if (state.timer.status === 'running') {
       const res = C.pauseTimer(state, Date.now());
       if (res.blocked === 'strict') return;
+      cancelPush = true;
     } else {
       if (state.timer.status === 'idle' && state.timer.mode === 'pomodoro') {
         activeQuote = pickRandomQuote(activeQuote);
@@ -231,7 +233,7 @@
       C.startTimer(state, Date.now());
     }
     syncFocusSound();
-    persist(true);
+    persist(true, true, cancelPush);
     renderAll();
   }
 
@@ -239,7 +241,7 @@
     C.stopAlarm(state, Date.now());
     haltAlarmEffects();
     syncFocusSound();
-    persist(true);
+    persist(true, true, true);
     renderAll();
   }
 
@@ -256,7 +258,7 @@
     const res = C.resetTimer(state, Date.now());
     if (res.aborted) checkNewAchievements(Date.now(), true);
     syncFocusSound();
-    persist(true);
+    persist(true, true, true);
     renderAll();
   }
 
@@ -266,7 +268,7 @@
     const res = C.skipTimer(state, Date.now());
     if (res.aborted) checkNewAchievements(Date.now(), true);
     syncFocusSound();
-    persist(true);
+    persist(true, true, true);
     renderAll();
   }
 
@@ -276,7 +278,7 @@
     const res = C.switchMode(state, mode, Date.now());
     if (res.aborted) checkNewAchievements(Date.now(), true);
     syncFocusSound();
-    persist(true);
+    persist(true, true, true);
     renderAll();
   }
 
@@ -1075,6 +1077,7 @@
     $('set-hour-format').value = s.hourFormat;
     $('set-dark-running').checked = s.darkModeRunning;
     $('set-notif-enabled').checked = s.notificationsEnabled;
+    $('set-notify-phone').checked = Boolean(s.notifyPhone);
     $('set-reminder').value = s.reminderMinutes;
     $('set-idle-reminder').value = s.idleReminderMinutes;
     $('set-week-start').value = s.weekStart;
@@ -1082,6 +1085,9 @@
     $('set-casual-mode').checked = Boolean(s.casualMode);
     $('set-strict-mode').checked = Boolean(s.strictMode);
     $('notif-permission-status').textContent = notificationStatusText();
+    if (window.GDCloudPush && typeof window.GDCloudPush.refreshStatus === 'function') {
+      window.GDCloudPush.refreshStatus();
+    }
     renderQuotesList();
   }
 
@@ -1283,6 +1289,24 @@
       $('notif-permission-status').textContent = notificationStatusText();
     });
 
+    $('set-notify-phone').addEventListener('change', async (e) => {
+      const want = e.target.checked;
+      const statusEl = $('phone-push-status');
+      if (!window.GDCloudPush) {
+        e.target.checked = false;
+        if (statusEl) statusEl.textContent = 'Push module still loading — try again in a second.';
+        return;
+      }
+      const res = await window.GDCloudPush.setEnabled(want);
+      if (!res.ok) {
+        e.target.checked = !want;
+        if (statusEl && res.message) statusEl.textContent = res.message;
+        return;
+      }
+      applyPatch({ notifyPhone: want });
+      if (statusEl && res.message) statusEl.textContent = res.message;
+    });
+
     const mottoEl = $('session-motto');
     if (mottoEl) {
       mottoEl.addEventListener('click', () => {
@@ -1452,6 +1476,31 @@
     getTimerSyncDoc(deviceId) {
       return C.buildTimerSyncDoc(state, deviceId);
     },
+    getProjectName(id) {
+      return C.projectName(state, id);
+    },
+    handlePushRing(intent) {
+      if (!intent) return false;
+      const now = Date.now();
+      C.tickTimer(state, now);
+      if (!C.shouldRingFromPush(state, intent)) {
+        C.saveToStorage(window.localStorage, STORAGE_KEY, state);
+        renderAll();
+        return false;
+      }
+      const mode = ['pomodoro', 'shortBreak', 'longBreak'].includes(intent.mode) ? intent.mode : state.timer.mode;
+      if (!state.timer.ringing) {
+        state.timer.ringing = true;
+        state.timer.ringingMode = mode;
+        state.timer.ringingReason = 'complete';
+        state.timer.ringingSessionId = intent.sessionId || state.timer.ringingSessionId || null;
+        state.timer.syncUpdatedAt = now;
+        C.saveToStorage(window.localStorage, STORAGE_KEY, state);
+        beginAlarmEffects(mode, 'complete');
+      }
+      renderAll();
+      return true;
+    },
     applyRemoteTimer(remote) {
       const res = C.applyRemoteTimerDoc(state, remote, Date.now());
       if (!res.applied) return res;
@@ -1510,5 +1559,27 @@
 
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      if (ev.data && ev.data.type === 'gd-push-ring' && window.GDAppCloud) {
+        window.GDAppCloud.handlePushRing(ev.data);
+      }
+    });
   }
+
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.has('ringSession') || sp.has('ringEndAt')) {
+      const intent = {
+        sessionId: sp.get('ringSession') || '',
+        mode: sp.get('ringMode') || 'pomodoro',
+        endAt: Number(sp.get('ringEndAt')) || 0,
+      };
+      sp.delete('ringSession');
+      sp.delete('ringMode');
+      sp.delete('ringEndAt');
+      const qs = sp.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+      window.GDAppCloud.handlePushRing(intent);
+    }
+  } catch (_) {}
 })();

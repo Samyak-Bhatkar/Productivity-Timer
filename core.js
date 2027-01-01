@@ -154,6 +154,7 @@
       hourFormat: '12h',
       darkModeRunning: false,
       notificationsEnabled: true,
+      notifyPhone: false,
       reminderMinutes: 0,
       idleReminderMinutes: 15,
       weekStart: 'monday',
@@ -196,6 +197,7 @@
       hourFormat: raw.hourFormat === '24h' ? '24h' : '12h',
       darkModeRunning: Boolean(raw.darkModeRunning),
       notificationsEnabled: raw.notificationsEnabled !== undefined ? Boolean(raw.notificationsEnabled) : d.notificationsEnabled,
+      notifyPhone: Boolean(raw.notifyPhone),
       reminderMinutes: Math.round(clamp(raw.reminderMinutes, 0, 60, d.reminderMinutes)),
       idleReminderMinutes: Math.round(clamp(raw.idleReminderMinutes, 0, 120, d.idleReminderMinutes)),
       weekStart: VALID_WEEK_STARTS.includes(raw.weekStart) ? raw.weekStart : d.weekStart,
@@ -1304,6 +1306,16 @@
     return out;
   }
 
+  function shouldRingFromPush(state, intent) {
+    if (!intent || typeof intent !== 'object') return false;
+    const t = state.timer;
+    const sid = typeof intent.sessionId === 'string' && intent.sessionId ? intent.sessionId : null;
+    const endAt = Number(intent.endAt);
+    if (sid && t.lastStoppedSessionId === sid) return false;
+    if (t.lastStoppedAt && Number.isFinite(endAt) && t.lastStoppedAt >= endAt) return false;
+    return true;
+  }
+
   return {
     DEFAULT_STORAGE_KEY,
     NO_PROJECT_ID,
@@ -1362,5 +1374,6 @@
     mergeSessionLists,
     buildTimerSyncDoc,
     applyRemoteTimerDoc,
+    shouldRingFromPush,
   };
 });
