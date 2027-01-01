@@ -883,7 +883,7 @@ button, select, input {
   margin-top: 14px;
   padding: 11px 14px;
   border-left: 2px solid var(--gold);
-  background: var(--accent-tint);
+  background: transparent;
 }
 .rank-banner.is-at-risk {
   border-left-color: var(--gold-hi);
