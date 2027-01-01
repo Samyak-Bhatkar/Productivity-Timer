@@ -314,11 +314,6 @@
   }
 
   function renderBanners() {
-    const ab = $('banner-audio');
-    if (ab) {
-      const showAudio = audioBlocked && (state.timer.ringing || (state.timer.status === 'running' && state.settings.focusSound !== 'none'));
-      ab.hidden = !showAudio;
-    }
     const sb = $('banner-storage');
     if (sb) {
       sb.hidden = !storageWarning;
@@ -772,18 +767,15 @@
     $('btn-primary').addEventListener('click', handlePrimaryButton);
     $('btn-reset').addEventListener('click', handleReset);
     $('btn-skip').addEventListener('click', handleSkip);
-    $('btn-enable-sound').addEventListener('click', async () => {
-      await audio.unlock();
-      if (state.timer.ringing) {
-        audio.startAlarm({
-          sound: state.settings.alarmSound,
-          volume: state.settings.alarmVolume,
-          ringUntilStop: state.settings.ringUntilStop,
-          repeat: state.settings.alarmRepeat,
-        });
+
+    // Silently unlock audio on first user interaction after a reload
+    const silentUnlock = async () => {
+      if (audio.isBlocked()) {
+        await audio.unlock();
       }
-      renderBanners();
-    });
+    };
+    document.addEventListener('pointerdown', silentUnlock, { passive: true });
+    document.addEventListener('keydown', silentUnlock, { passive: true });
 
     document.querySelectorAll('.mode-tab').forEach((btn) => {
       btn.addEventListener('click', () => handleSwitchMode(btn.getAttribute('data-mode')));
