@@ -194,6 +194,13 @@
   async function handlePrimaryButton() {
     if (!guardRapidClick()) return;
     await audio.unlock();
+    if (
+      state.settings.notificationsEnabled &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'default'
+    ) {
+      Notification.requestPermission().catch(() => {});
+    }
     if (state.timer.ringing) {
       handleStopAlarm();
       return;
