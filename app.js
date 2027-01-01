@@ -41,6 +41,7 @@
   let lastDayKey = C.toDateKey(Date.now());
   let lastRunningKey = null;
   let activeQuote = null;
+  let pendingRankChange = null;
 
   function pickRandomQuote(exclude) {
     const list = Array.isArray(state.settings.quotes) ? state.settings.quotes.filter(Boolean) : [];
@@ -313,12 +314,15 @@
           persist(false);
           showCelebrate(`Daily goal reached (${state.settings.dailyGoalHours}h) — well done.`);
         }
+        checkRankChange(now, true);
       }
       renderAll();
     } else if (dayChanged) {
+      checkRankChange(now, true);
       renderCockpit();
       renderStats();
     } else {
+      flushPendingRankPopup();
       renderDialTimeOnly();
     }
   }
@@ -472,6 +476,133 @@
       cel.hidden = !celebrateMsg;
       cel.textContent = celebrateMsg ? `✦ ${celebrateMsg}` : '';
     }
+
+    renderRankUI(m.rank);
+  }
+
+  function renderRankUI(r) {
+    const row = $('rank-row');
+    const banner = $('rank-banner');
+    const hidden = Boolean(state.settings.casualMode);
+    if (row) row.hidden = hidden;
+    if (banner) banner.hidden = hidden;
+    if (hidden) return;
+
+    const btn = $('btn-open-ranks');
+    if (btn) btn.textContent = r.rankName;
+    const totalEl = $('rank-7d-total');
+    if (totalEl) totalEl.textContent = `${Math.round(r.last7Minutes)} min / 7d`;
+    const pb = $('rank-progressbar');
+    if (pb) {
+      pb.setAttribute('aria-valuemax', String(r.stepMinutes));
+      pb.setAttribute('aria-valuenow', String(Math.round(r.isMaxRank ? r.stepMinutes : r.last7Minutes - r.rankFloorMinutes)));
+    }
+    const pf = $('rank-progress-fill');
+    if (pf) pf.style.width = `${r.progressPct.toFixed(1)}%`;
+
+    if (banner) {
+      banner.classList.toggle('is-at-risk', r.willDemoteTomorrow);
+      const titleEl = $('rank-banner-title');
+      const metaEl = $('rank-banner-meta');
+      const textEl = $('rank-banner-text');
+      if (titleEl) {
+        titleEl.textContent = r.isMaxRank ? 'Top rank' : r.willDemoteTomorrow ? 'Maintain your rank' : 'Go for it!';
+      }
+      if (metaEl) {
+        metaEl.textContent = `Rank ${r.rank} of ${C.RANKS.length - 1}`;
+      }
+      if (textEl) {
+        if (r.isMaxRank) {
+          textEl.textContent = r.willDemoteTomorrow
+            ? `To maintain ${r.rankName} past midnight (${Math.round(r.droppingOffMinutes)} min drops off), work ${r.toMaintainTomorrowMinutes} more minutes today.`
+            : `You hold ${r.rankName}. Keep it steady — ${Math.round(r.droppingOffMinutes)} min drops off at midnight.`;
+        } else if (r.willDemoteTomorrow) {
+          textEl.textContent =
+            `To maintain ${r.rankName} past midnight (${Math.round(r.droppingOffMinutes)} min drops off), work ${r.toMaintainTomorrowMinutes} more min today. ` +
+            `To advance to ${r.nextRankName}, work ${r.toAdvanceMinutes} more min today.`;
+        } else {
+          textEl.textContent = `To advance in rank, you'll need to work for ${r.toAdvanceMinutes} more minutes today.`;
+        }
+      }
+    }
+  }
+
+  function renderRanksDialog() {
+    const now = Date.now();
+    const r = C.computeRankInfo(state.sessions, now);
+    const status = $('ranks-dialog-status');
+    if (status) {
+      const maintainNote =
+        r.rank > 0 && r.willDemoteTomorrow
+          ? ` · ${r.toMaintainTomorrowMinutes} min needed today to keep it past midnight (${Math.round(r.droppingOffMinutes)} min drops off)`
+          : '';
+      status.textContent = `Current: ${r.rankName} (Rank ${r.rank}) — ${Math.round(r.last7Minutes)} min in the last 7 days${maintainNote}.`;
+    }
+    const list = $('ranks-ladder-list');
+    if (!list) return;
+    list.textContent = '';
+    for (let i = C.RANKS.length - 1; i >= 0; i -= 1) {
+      const item = el('div', 'rank-ladder-item');
+      if (i === r.rank) item.classList.add('is-current');
+      else if (i < r.rank) item.classList.add('is-unlocked');
+      item.appendChild(el('span', 'rank-ladder-num', String(i)));
+      item.appendChild(el('span', 'rank-ladder-name', C.RANKS[i]));
+      item.appendChild(el('span', 'rank-ladder-req', `${i * C.RANK_STEP_MINUTES}+ min`));
+      list.appendChild(item);
+    }
+  }
+
+  function showRankChangeDialog(change) {
+    const dlg = $('rank-change-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') return;
+    const promoted = change.newRank > change.prevRank;
+    $('rank-change-title').textContent = promoted ? 'PROMOTED' : 'DEMOTED';
+    $('rank-change-route').textContent = `${C.RANKS[change.prevRank]} → ${C.RANKS[change.newRank]}`;
+    if (promoted) {
+      $('rank-change-body').textContent = change.isMaxRank
+        ? `You reached ${C.RANKS[change.newRank]} (${Math.round(change.last7Minutes)} min in the last 7 days). Keep going to defend your spot.`
+        : `Well earned (${Math.round(change.last7Minutes)} min in the last 7 days). To advance to ${C.RANKS[change.newRank + 1]}, work ${change.toAdvanceMinutes} more minutes today.`;
+    } else {
+      const toRecover = Math.max(1, Math.ceil(change.prevRank * C.RANK_STEP_MINUTES - change.last7Minutes));
+      $('rank-change-body').textContent =
+        `Your 7-day total is now ${Math.round(change.last7Minutes)} min. Work ${toRecover} more minutes today to regain ${C.RANKS[change.prevRank]}, ` +
+        `or ${change.toAdvanceMinutes} more minutes to reach ${C.RANKS[change.newRank + 1]}.`;
+    }
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function flushPendingRankPopup() {
+    if (!pendingRankChange) return;
+    if (state.settings.casualMode) {
+      pendingRankChange = null;
+      return;
+    }
+    if (state.timer.ringing || document.querySelector('dialog[open]')) return;
+    const next = pendingRankChange;
+    pendingRankChange = null;
+    showRankChangeDialog(next);
+  }
+
+  function checkRankChange(now, allowPopup) {
+    const r = C.computeRankInfo(state.sessions, now);
+    if (state.meta.lastRank === null || state.meta.lastRank === undefined) {
+      state.meta.lastRank = r.rank;
+      persist(false);
+      return;
+    }
+    if (r.rank === state.meta.lastRank) return;
+    const prevRank = state.meta.lastRank;
+    state.meta.lastRank = r.rank;
+    persist(true);
+    if (!allowPopup || state.settings.casualMode) return;
+    pendingRankChange = {
+      prevRank,
+      newRank: r.rank,
+      last7Minutes: r.last7Minutes,
+      isMaxRank: r.isMaxRank,
+      toAdvanceMinutes: r.toAdvanceMinutes,
+    };
+    flushPendingRankPopup();
   }
 
   function renderDailyChartSvg(dailySeries) {
@@ -792,6 +923,7 @@
     $('set-reminder').value = s.reminderMinutes;
     $('set-week-start').value = s.weekStart;
     $('set-daily-goal').value = s.dailyGoalHours;
+    $('set-casual-mode').checked = Boolean(s.casualMode);
     $('notif-permission-status').textContent = notificationStatusText();
     renderQuotesList();
   }
@@ -934,6 +1066,29 @@
     $('set-reminder').addEventListener('change', (e) => applyPatch({ reminderMinutes: e.target.value }));
     $('set-week-start').addEventListener('change', (e) => applyPatch({ weekStart: e.target.value }));
     $('set-daily-goal').addEventListener('change', (e) => applyPatch({ dailyGoalHours: e.target.value }));
+    $('set-casual-mode').addEventListener('change', (e) => {
+      const enabled = e.target.checked;
+      applyPatch({ casualMode: enabled });
+      if (!enabled) {
+        const r = C.computeRankInfo(state.sessions, Date.now());
+        state.meta.lastRank = r.rank;
+        persist(false);
+        renderCockpit();
+      }
+    });
+    const openRanksModal = () => {
+      renderRanksDialog();
+      const dlg = $('ranks-dialog');
+      if (dlg && !dlg.open) dlg.showModal();
+    };
+    $('btn-open-ranks').addEventListener('click', openRanksModal);
+    $('btn-ranks-help').addEventListener('click', openRanksModal);
+    $('btn-close-ranks').addEventListener('click', () => $('ranks-dialog').close());
+    $('btn-settings-ranks').addEventListener('click', () => {
+      $('settings-dialog').close();
+      openRanksModal();
+    });
+    $('btn-close-rank-change').addEventListener('click', () => $('rank-change-dialog').close());
     $('set-notif-enabled').addEventListener('change', async (e) => {
       applyPatch({ notificationsEnabled: e.target.checked });
       if (e.target.checked && typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -1150,6 +1305,7 @@
   syncFocusSound();
   renderAll();
   runTick();
+  checkRankChange(Date.now(), true);
   window.setInterval(runTick, 250);
 
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')) {

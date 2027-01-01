@@ -107,6 +107,22 @@
             </div>
           </div>
 
+          <div id="rank-row" class="row-divider rank-row">
+            <div class="rank-row-top">
+              <div class="rank-row-left">
+                <span class="eyebrow">Your Rank</span>
+                <button id="btn-open-ranks" class="rank-name-btn" type="button" title="View all ranks and how ranking works">UNREPENTANT SLACKER</button>
+              </div>
+              <div class="rank-row-right">
+                <span id="rank-7d-total" class="muted-text">0 min / 7d</span>
+                <button id="btn-ranks-help" class="text-btn" type="button">Ranks</button>
+              </div>
+            </div>
+            <span class="thin-track rank-track" role="progressbar" id="rank-progressbar" aria-label="Progress to next rank" aria-valuemin="0" aria-valuemax="175" aria-valuenow="0">
+              <span id="rank-progress-fill" class="thin-fill"></span>
+            </span>
+          </div>
+
           <div class="row-divider all-projects-row">
             <span id="all-projects-summary">All projects today: 0.0 h (0 sessions) · 7-day avg: 0.0 h/d</span>
             <span id="project-total-label">Project total: 0.0 h</span>
@@ -128,6 +144,14 @@
             <span class="status-item">
               <strong id="status-level">Lv 1</strong> · <span id="status-xp">0/300 XP</span>
             </span>
+          </div>
+
+          <div id="rank-banner" class="rank-banner" role="status" aria-live="polite">
+            <div class="rank-banner-head">
+              <span id="rank-banner-title" class="eyebrow">Go for it!</span>
+              <span id="rank-banner-meta" class="muted-text"></span>
+            </div>
+            <p id="rank-banner-text" class="rank-banner-text">To advance in rank, you'll need to work for 175 more minutes today.</p>
           </div>
 
           <div id="celebrate-line" class="celebrate-line" role="status" aria-live="polite" hidden></div>
@@ -372,6 +396,21 @@
         </div>
 
         <div class="settings-group">
+          <h3 class="eyebrow">Ranking</h3>
+          <div class="setting-row">
+            <div>
+              <div>Casual mode</div>
+              <div class="muted-text">Hides ranks and rank popups. Does not freeze your 7-day total.</div>
+            </div>
+            <input id="set-casual-mode" class="gd-switch" type="checkbox" />
+          </div>
+          <div class="setting-row">
+            <span>All 19 ranks &amp; rules</span>
+            <button id="btn-settings-ranks" class="pill-btn" type="button">View Ranks</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
           <h3 class="eyebrow">Quotes</h3>
           <div class="add-project-form" style="grid-template-columns: 1fr auto;">
             <input id="input-quote-text" class="gd-input" type="text" maxlength="160" placeholder="Add a reminder or lesson learned…" aria-label="New quote" />
@@ -388,6 +427,29 @@
           </div>
         </div>
       </div>
+    </dialog>
+
+    <!-- RANKS LADDER DIALOG -->
+    <dialog id="ranks-dialog" class="gd-dialog" aria-labelledby="ranks-dialog-title">
+      <div class="dialog-head">
+        <h2 id="ranks-dialog-title" class="dialog-title">Ranks</h2>
+        <button id="btn-close-ranks" class="pill-btn" type="button">Done</button>
+      </div>
+      <div class="ranks-rules">
+        <p class="dialog-note">Ranks are calculated from your completed focus minutes across <strong>all projects</strong> over the <strong>past 7 days</strong> (excluding starting hours). Each rank equals <strong>175 minutes</strong> (one 25-minute session per day). If your 7-day total falls below the minimum for your current rank, you are <strong>demoted</strong>. Enable <strong>Casual mode</strong> in Settings to hide ranks without freezing the calculation.</p>
+        <p id="ranks-dialog-status" class="ranks-dialog-status"></p>
+      </div>
+      <div id="ranks-ladder-list" class="dialog-list"></div>
+    </dialog>
+
+    <!-- RANK CHANGE POPUP (PROMOTION / DEMOTION) -->
+    <dialog id="rank-change-dialog" class="gd-dialog rank-change-dialog" aria-labelledby="rank-change-title">
+      <div class="dialog-head">
+        <h2 id="rank-change-title" class="dialog-title">Rank Update</h2>
+        <button id="btn-close-rank-change" class="pill-btn pill-btn-gold" type="button">Got it</button>
+      </div>
+      <p id="rank-change-route" class="rank-change-route"></p>
+      <p id="rank-change-body" class="dialog-note"></p>
     </dialog>
   </div>
 

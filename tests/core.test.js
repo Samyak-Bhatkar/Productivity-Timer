@@ -352,6 +352,85 @@ test('Data: completed focus only counts (breaks never logged)', () => {
   assert.strictEqual(s.timer.mode, 'pomodoro');
 });
 
+test('Ranking: exact 19 ranks, 175-minute step, and top cap at UDARNIK', () => {
+  assert.strictEqual(C.RANKS.length, 19);
+  assert.strictEqual(C.RANK_STEP_MINUTES, 175);
+  assert.strictEqual(C.RANKS[0], 'UNREPENTANT SLACKER');
+  assert.strictEqual(C.RANKS[1], 'PERSISTENT SLACKER');
+  assert.strictEqual(C.RANKS[18], 'UDARNIK');
+
+  const r0 = C.computeRankInfo([], BASE_TIME);
+  assert.strictEqual(r0.rank, 0);
+  assert.strictEqual(r0.rankName, 'UNREPENTANT SLACKER');
+  assert.strictEqual(r0.toAdvanceMinutes, 175);
+  assert.strictEqual(r0.willDemoteTomorrow, false);
+
+  const s174 = [{ id: 'a', projectId: C.NO_PROJECT_ID, endAt: BASE_TIME, dateKey: '20270101', minutes: 174 }];
+  const r174 = C.computeRankInfo(s174, BASE_TIME);
+  assert.strictEqual(r174.rank, 0);
+  assert.strictEqual(r174.toAdvanceMinutes, 1);
+
+  const s175 = [{ id: 'b', projectId: C.NO_PROJECT_ID, endAt: BASE_TIME, dateKey: '20270101', minutes: 175 }];
+  const r175 = C.computeRankInfo(s175, BASE_TIME);
+  assert.strictEqual(r175.rank, 1);
+  assert.strictEqual(r175.rankName, 'PERSISTENT SLACKER');
+  assert.strictEqual(r175.toAdvanceMinutes, 175);
+
+  const sMax = [{ id: 'c', projectId: C.NO_PROJECT_ID, endAt: BASE_TIME, dateKey: '20270101', minutes: 4000 }];
+  const rMax = C.computeRankInfo(sMax, BASE_TIME);
+  assert.strictEqual(rMax.rank, 18);
+  assert.strictEqual(rMax.rankName, 'UDARNIK');
+  assert.strictEqual(rMax.isMaxRank, true);
+  assert.strictEqual(rMax.toAdvanceMinutes, 0);
+});
+
+test('Ranking: midnight drop-off predicts exact maintain minutes and demotion', () => {
+  const oldestKey = C.shiftDateKey('20270101', -6); // 20261226 — drops off at midnight tonight
+  const oldDay = C.dateFromKey(oldestKey).getTime() + 12 * 3600000;
+  const sessions = [
+    { id: 'old', projectId: C.NO_PROJECT_ID, endAt: oldDay, dateKey: oldestKey, minutes: 60 },
+    { id: 'mid', projectId: C.NO_PROJECT_ID, endAt: BASE_TIME, dateKey: '20270101', minutes: 115 },
+  ];
+  const r = C.computeRankInfo(sessions, BASE_TIME);
+  assert.strictEqual(r.rank, 1);
+  assert.strictEqual(r.last7Minutes, 175);
+  assert.strictEqual(r.droppingOffMinutes, 60);
+  assert.strictEqual(r.projectedTomorrowMinutes, 115);
+  assert.strictEqual(r.toMaintainTomorrowMinutes, 60);
+  assert.strictEqual(r.willDemoteTomorrow, true);
+  assert.strictEqual(r.tomorrowRankIfNoWork, 0);
+  assert.strictEqual(r.tomorrowRankNameIfNoWork, 'UNREPENTANT SLACKER');
+
+  // Adding 60 more minutes today saves the rank past midnight
+  sessions.push({ id: 'save', projectId: C.NO_PROJECT_ID, endAt: BASE_TIME + 3600000, dateKey: '20270101', minutes: 60 });
+  const rSaved = C.computeRankInfo(sessions, BASE_TIME);
+  assert.strictEqual(rSaved.willDemoteTomorrow, false);
+  assert.strictEqual(rSaved.toMaintainTomorrowMinutes, 0);
+});
+
+test('Ranking: starting hours excluded; casualMode and lastRank sanitized', () => {
+  const s = C.defaultState(BASE_TIME);
+  C.addProject(s, 'DSA', 100, BASE_TIME); // 100 starting hours must NOT boost rank!
+  const m = C.computeHomeMetrics(s, BASE_TIME);
+  assert.strictEqual(m.rank.rank, 0);
+  assert.strictEqual(m.rank.last7Minutes, 0);
+
+  const sanitized = C.sanitizeSettings({ casualMode: true });
+  assert.strictEqual(sanitized.casualMode, true);
+  assert.strictEqual(C.sanitizeSettings({}).casualMode, false);
+
+  const raw = JSON.parse(C.exportPayload(s));
+  assert.strictEqual(raw.meta.lastRank, null);
+  raw.meta.lastRank = 99;
+  assert.strictEqual(C.sanitizeState(raw, BASE_TIME).meta.lastRank, 18);
+  raw.meta.lastRank = -5;
+  assert.strictEqual(C.sanitizeState(raw, BASE_TIME).meta.lastRank, 0);
+  raw.meta.lastRank = 7;
+  assert.strictEqual(C.validateImportPayload(JSON.stringify(raw)).state.meta.lastRank, 7);
+  raw.meta.lastRank = null;
+  assert.strictEqual(C.sanitizeState(raw, BASE_TIME).meta.lastRank, null);
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed, ${failed.length} failed.`);
 if (failed.length > 0) process.exit(1);

@@ -17,6 +17,28 @@
   const NO_PROJECT_ID = '__none__';
   const XP_PER_MINUTE = 1;
   const XP_PER_LEVEL = 300;
+  const RANK_STEP_MINUTES = 175;
+  const RANKS = [
+    'UNREPENTANT SLACKER',
+    'PERSISTENT SLACKER',
+    'RECOVERING SLACKER',
+    'DEPRESSED DRONE',
+    'DEMORALIZED DRONE',
+    'DEAD-EYED DRONE',
+    'BORED ATTENDANT',
+    'RESIGNED ATTENDANT',
+    'OBEDIENT ATTENDANT',
+    'COMPETENT OPERATIVE',
+    'ENGAGED OPERATIVE',
+    'COMMITTED OPERATIVE',
+    'VALUABLE ASSET',
+    'STRATEGIC ASSET',
+    'CRITICAL ASSET',
+    'HABITUAL WORKAHOLIC',
+    'DETERMINED WORKAHOLIC',
+    'DIE-HARD WORKAHOLIC',
+    'UDARNIK',
+  ];
   const MAX_PROJECT_NAME_LEN = 80;
   const VALID_MODES = ['pomodoro', 'shortBreak', 'longBreak'];
   const VALID_WEEK_STARTS = ['monday', 'saturday', 'sunday'];
@@ -135,6 +157,7 @@
       reminderMinutes: 0,
       weekStart: 'monday',
       dailyGoalHours: 2,
+      casualMode: false,
       quotes: DEFAULT_QUOTES.slice(),
     };
   }
@@ -174,6 +197,7 @@
       reminderMinutes: Math.round(clamp(raw.reminderMinutes, 0, 60, d.reminderMinutes)),
       weekStart: VALID_WEEK_STARTS.includes(raw.weekStart) ? raw.weekStart : d.weekStart,
       dailyGoalHours: Math.round(clamp(raw.dailyGoalHours, 0.5, 16, d.dailyGoalHours) * 2) / 2,
+      casualMode: Boolean(raw.casualMode),
       quotes: sanitizeQuotes(raw.quotes),
     };
   }
@@ -212,6 +236,7 @@
       meta: {
         lastCelebratedGoalDate: null,
         lastCelebratedLevel: null,
+        lastRank: null,
         updatedAt: typeof nowMs === 'number' ? nowMs : Date.now(),
       },
     };
@@ -290,6 +315,10 @@
       meta: {
         lastCelebratedGoalDate: parsed.meta && typeof parsed.meta.lastCelebratedGoalDate === 'string' ? parsed.meta.lastCelebratedGoalDate : null,
         lastCelebratedLevel: parsed.meta && typeof parsed.meta.lastCelebratedLevel === 'number' ? parsed.meta.lastCelebratedLevel : null,
+        lastRank:
+          parsed.meta && typeof parsed.meta.lastRank === 'number' && Number.isFinite(parsed.meta.lastRank)
+            ? Math.max(0, Math.min(RANKS.length - 1, Math.floor(parsed.meta.lastRank)))
+            : null,
         updatedAt: parsed.meta && typeof parsed.meta.updatedAt === 'number' ? parsed.meta.updatedAt : base.meta.updatedAt,
       },
     };
@@ -645,6 +674,51 @@
     return count;
   }
 
+  function computeRankInfo(sessions, nowMs) {
+    const today = toDateKey(nowMs);
+    const weekStartKey = shiftDateKey(today, -6);
+    let last7Minutes = 0;
+    let droppingOffMinutes = 0;
+    for (const s of sessions) {
+      if (s.dateKey >= weekStartKey && s.dateKey <= today) {
+        last7Minutes += s.minutes;
+        if (s.dateKey === weekStartKey) droppingOffMinutes += s.minutes;
+      }
+    }
+    const maxRank = RANKS.length - 1;
+    const rank = Math.min(maxRank, Math.floor(last7Minutes / RANK_STEP_MINUTES));
+    const isMaxRank = rank === maxRank;
+    const rankFloorMinutes = rank * RANK_STEP_MINUTES;
+    const nextRankMinutes = isMaxRank ? rankFloorMinutes : (rank + 1) * RANK_STEP_MINUTES;
+    const toAdvanceMinutes = isMaxRank ? 0 : Math.max(1, Math.ceil(nextRankMinutes - last7Minutes));
+    const projectedTomorrowMinutes = Math.max(0, last7Minutes - droppingOffMinutes);
+    const toMaintainTomorrowMinutes = rank === 0 ? 0 : Math.max(0, Math.ceil(rankFloorMinutes - projectedTomorrowMinutes));
+    const willDemoteTomorrow = rank > 0 && toMaintainTomorrowMinutes > 0;
+    const tomorrowRankIfNoWork = Math.min(maxRank, Math.floor(projectedTomorrowMinutes / RANK_STEP_MINUTES));
+    const progressPct = isMaxRank
+      ? 100
+      : Math.min(100, Math.max(0, ((last7Minutes - rankFloorMinutes) / RANK_STEP_MINUTES) * 100));
+
+    return {
+      rank,
+      rankName: RANKS[rank],
+      isMaxRank,
+      nextRankName: isMaxRank ? null : RANKS[rank + 1],
+      last7Minutes,
+      stepMinutes: RANK_STEP_MINUTES,
+      rankFloorMinutes,
+      nextRankMinutes,
+      toAdvanceMinutes,
+      droppingOffMinutes,
+      projectedTomorrowMinutes,
+      toMaintainTomorrowMinutes,
+      willDemoteTomorrow,
+      tomorrowRankIfNoWork,
+      tomorrowRankNameIfNoWork: RANKS[tomorrowRankIfNoWork],
+      progressPct,
+    };
+  }
+
   function computeHomeMetrics(state, nowMs) {
     const today = toDateKey(nowMs);
     const weekStartKey = shiftDateKey(today, -6);
@@ -687,6 +761,7 @@
       xp,
       level: Math.floor(xp / XP_PER_LEVEL) + 1,
       xpInLevel: xp % XP_PER_LEVEL,
+      rank: computeRankInfo(state.sessions, nowMs),
     };
   }
 
@@ -877,6 +952,7 @@
         sessions: state.sessions,
         statsRange: state.statsRange,
         statsScope: state.statsScope,
+        meta: state.meta,
       },
       null,
       2
@@ -928,6 +1004,8 @@
     NO_PROJECT_ID,
     XP_PER_MINUTE,
     XP_PER_LEVEL,
+    RANK_STEP_MINUTES,
+    RANKS,
     MAX_PROJECT_NAME_LEN,
     pad2,
     toDateKey,
@@ -965,6 +1043,7 @@
     getWeekOrder,
     getCurrentWeekKeys,
     computeStreak,
+    computeRankInfo,
     computeHomeMetrics,
     computeStats,
     validateImportPayload,

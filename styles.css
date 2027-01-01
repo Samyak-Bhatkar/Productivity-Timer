@@ -837,6 +837,133 @@ button, select, input {
   font-weight: 500;
 }
 
+/* Ranking row, action banner & ladder */
+.rank-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+}
+.rank-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.rank-row-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.rank-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rank-name-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--gold-hi);
+  cursor: pointer;
+}
+.rank-name-btn:hover { color: var(--gold); }
+.rank-track { width: 100%; }
+
+.rank-banner {
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-left: 2px solid var(--gold);
+  background: var(--accent-tint);
+}
+.rank-banner.is-at-risk {
+  border-left-color: var(--gold-hi);
+}
+.rank-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.rank-banner-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ivory);
+}
+.rank-banner-text strong {
+  color: var(--gold-hi);
+  font-weight: 600;
+}
+
+.ranks-rules {
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
+  flex-shrink: 0;
+}
+.ranks-dialog-status {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--gold-hi);
+}
+.rank-ladder-item {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--item-hair);
+  font-size: 13px;
+  color: var(--ivory-muted);
+}
+.rank-ladder-item.is-current {
+  background: var(--accent-tint);
+  color: var(--gold-hi);
+  font-weight: 600;
+}
+.rank-ladder-item.is-unlocked {
+  color: var(--ivory);
+}
+.rank-ladder-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--ivory-dim);
+}
+.rank-ladder-item.is-current .rank-ladder-num {
+  color: var(--gold-hi);
+}
+.rank-ladder-name {
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rank-ladder-req {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rank-change-dialog {
+  width: min(440px, 92vw);
+}
+.rank-change-route {
+  margin: 0 0 10px;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--gold-hi);
+  letter-spacing: 0.03em;
+}
+
 /* STATS SECTION (open layout, thin dividers, NO nested boxes) */
 .stats-section {
   padding-top: 26px;
