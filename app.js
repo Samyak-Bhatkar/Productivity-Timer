@@ -977,6 +977,30 @@
       });
     }
 
+    $('btn-test-notif').addEventListener('click', async () => {
+      const statusEl = $('notif-permission-status');
+      if (typeof Notification === 'undefined') {
+        if (statusEl) statusEl.textContent = 'Not supported in this browser';
+        return;
+      }
+      if (Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch (_) {}
+      }
+      if (Notification.permission !== 'granted') {
+        if (statusEl) statusEl.textContent = notificationStatusText();
+        return;
+      }
+      try {
+        new Notification('Grand Dial', {
+          body: 'Notifications are working!',
+          tag: 'grand-dial-test',
+        });
+        if (statusEl) statusEl.textContent = 'Test notification sent';
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `Could not show notification: ${err && err.message ? err.message : 'blocked'}`;
+      }
+    });
+
     $('btn-test-alarm').addEventListener('click', async () => {
       await audio.unlock();
       $('settings-dialog').close();
