@@ -4,7 +4,8 @@
 'use strict';
 
 const assert = require('assert');
-const C = require('../core.js');
+require('../core.js');
+const C = globalThis.GDCore;
 
 const TEST_KEY = 'grand_dial_test_isolated_v1';
 

@@ -9,7 +9,8 @@ import {
 } from '../api/_lib/shared.js';
 
 const require = createRequire(import.meta.url);
-const C = require('../core.js');
+require('../core.js');
+const C = globalThis.GDCore;
 
 const results = [];
 async function test(name, fn) {
