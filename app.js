@@ -1,0 +1,994 @@
+/* Grand Dial — DOM controller, wall-clock loop, cross-tab sync, dialogs, and inline SVG charts. */
+(() => {
+  'use strict';
+
+  const C = window.GDCore;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  const paramKey = (() => {
+    try {
+      const k = new URLSearchParams(window.location.search).get('storageKey');
+      return k && /^[a-zA-Z0-9_-]{1,48}$/.test(k) ? k : null;
+    } catch (_) {
+      return null;
+    }
+  })();
+  const STORAGE_KEY = window.__GD_STORAGE_KEY__ || paramKey || C.DEFAULT_STORAGE_KEY;
+  const CHANNEL_NAME = `grand_dial_sync_${STORAGE_KEY}`;
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  };
+  const svgEl = (tag, attrs = {}) => {
+    const n = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  };
+
+  let storageWarning = null;
+  let audioBlocked = false;
+  let editingProjectId = null;
+  let celebrateMsg = null;
+  let celebrateTimer = null;
+  let flashTimer = null;
+  let flashPhase = false;
+  let activeAlarmNotif = null;
+  let lastActionMs = 0;
+  let lastDayKey = C.toDateKey(Date.now());
+  let lastRunningKey = null;
+
+  const loaded = C.loadFromStorage(window.localStorage, STORAGE_KEY, Date.now());
+  let state = loaded.state;
+  storageWarning = loaded.warning;
+
+  const audio = new window.GDAudio((blocked) => {
+    audioBlocked = Boolean(blocked);
+    renderBanners();
+  });
+
+  let bc = null;
+  try {
+    if (typeof window.BroadcastChannel === 'function') {
+      bc = new window.BroadcastChannel(CHANNEL_NAME);
+      bc.onmessage = () => syncFromStorage();
+    }
+  } catch (_) {}
+
+  function persist(broadcast = true) {
+    const res = C.saveToStorage(window.localStorage, STORAGE_KEY, state);
+    if (!res.ok) {
+      storageWarning = res.warning;
+    } else if (storageWarning && storageWarning.includes('full')) {
+      storageWarning = null;
+    }
+    if (broadcast && bc) {
+      try { bc.postMessage({ t: Date.now() }); } catch (_) {}
+    }
+    renderBanners();
+  }
+
+  function syncFromStorage() {
+    const fresh = C.loadFromStorage(window.localStorage, STORAGE_KEY, Date.now()).state;
+    const prevRinging = state.timer.ringing;
+    state.sessions = C.mergeSessionLists(state.sessions, fresh.sessions);
+    if (fresh.meta.updatedAt >= state.meta.updatedAt) {
+      state.settings = fresh.settings;
+      state.projects = fresh.projects;
+      state.selectedProjectId = fresh.selectedProjectId;
+      state.timer = fresh.timer;
+      state.statsRange = fresh.statsRange;
+      state.statsScope = fresh.statsScope;
+      state.meta = fresh.meta;
+    }
+    if (prevRinging && !state.timer.ringing) {
+      haltAlarmEffects();
+    } else if (!prevRinging && state.timer.ringing) {
+      beginAlarmEffects(state.timer.ringingMode, state.timer.ringingReason);
+    }
+    syncFocusSound();
+    renderAll();
+  }
+
+  /* ==================== Notifications & Alarm Effects ==================== */
+  function notificationStatusText() {
+    if (typeof Notification === 'undefined') return 'Not supported in this browser';
+    if (Notification.permission === 'granted') return 'Allowed';
+    if (Notification.permission === 'denied') return 'Blocked in browser site settings';
+    return 'Not yet requested';
+  }
+
+  function sendNotification(title, body, persistent) {
+    if (!state.settings.notificationsEnabled) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification(title, {
+        body,
+        requireInteraction: Boolean(persistent),
+        tag: persistent ? 'grand-dial-alarm' : 'grand-dial-reminder',
+      });
+      if (persistent) {
+        if (activeAlarmNotif) {
+          try { activeAlarmNotif.close(); } catch (_) {}
+        }
+        activeAlarmNotif = n;
+        n.onclick = () => {
+          try { window.focus(); } catch (_) {}
+          handleStopAlarm();
+        };
+      }
+    } catch (_) {}
+  }
+
+  function beginAlarmEffects(finishedMode, reason) {
+    const label =
+      reason === 'test'
+        ? 'Test alarm'
+        : finishedMode === 'pomodoro'
+          ? `Focus complete (${C.projectName(state, state.selectedProjectId)})`
+          : 'Break complete — ready to focus';
+
+    audio.startAlarm({
+      sound: state.settings.alarmSound,
+      volume: state.settings.alarmVolume,
+      ringUntilStop: state.settings.ringUntilStop,
+      repeat: state.settings.alarmRepeat,
+      onAutoEnd: () => {
+        if (state.timer.ringing) {
+          C.stopAlarm(state, Date.now());
+          haltAlarmEffects();
+          persist(true);
+          renderDial();
+        }
+      },
+    });
+    audioBlocked = state.settings.alarmVolume > 0 && audio.isBlocked();
+    sendNotification('Grand Dial', label, true);
+
+    if (flashTimer) clearInterval(flashTimer);
+    flashPhase = true;
+    document.title = `ALARM — ${label}`;
+    flashTimer = setInterval(() => {
+      flashPhase = !flashPhase;
+      document.title = flashPhase ? `ALARM — ${label}` : 'Grand Dial';
+    }, 900);
+    renderBanners();
+  }
+
+  function haltAlarmEffects() {
+    audio.stopAlarm();
+    if (flashTimer) {
+      clearInterval(flashTimer);
+      flashTimer = null;
+    }
+    if (activeAlarmNotif) {
+      try { activeAlarmNotif.close(); } catch (_) {}
+      activeAlarmNotif = null;
+    }
+    updateTitle();
+    renderBanners();
+  }
+
+  function syncFocusSound() {
+    const key = `${state.timer.mode}|${state.timer.status}|${state.settings.focusSound}|${state.settings.focusVolume}`;
+    if (key === lastRunningKey) return;
+    lastRunningKey = key;
+    if (state.timer.mode === 'pomodoro' && state.timer.status === 'running' && !state.timer.ringing) {
+      audio.startFocusSound(state.settings.focusSound, state.settings.focusVolume);
+    } else {
+      audio.stopFocusSound();
+    }
+  }
+
+  /* ==================== Timer Actions ==================== */
+  function guardRapidClick(minGapMs = 140) {
+    const now = Date.now();
+    if (now - lastActionMs < minGapMs) return false;
+    lastActionMs = now;
+    return true;
+  }
+
+  async function handlePrimaryButton() {
+    if (!guardRapidClick()) return;
+    await audio.unlock();
+    if (state.timer.ringing) {
+      handleStopAlarm();
+      return;
+    }
+    if (state.timer.status === 'running') {
+      C.pauseTimer(state, Date.now());
+    } else {
+      C.startTimer(state, Date.now());
+    }
+    syncFocusSound();
+    persist(true);
+    renderAll();
+  }
+
+  function handleStopAlarm() {
+    C.stopAlarm(state, Date.now());
+    haltAlarmEffects();
+    syncFocusSound();
+    persist(true);
+    renderAll();
+  }
+
+  function handleReset() {
+    if (!guardRapidClick()) return;
+    C.resetTimer(state, Date.now());
+    syncFocusSound();
+    persist(true);
+    renderAll();
+  }
+
+  function handleSkip() {
+    if (!guardRapidClick()) return;
+    C.skipTimer(state, Date.now());
+    syncFocusSound();
+    persist(true);
+    renderAll();
+  }
+
+  function handleSwitchMode(mode) {
+    if (state.timer.mode === mode && state.timer.status === 'idle') return;
+    C.switchMode(state, mode, Date.now());
+    syncFocusSound();
+    persist(true);
+    renderAll();
+  }
+
+  function showCelebrate(msg) {
+    celebrateMsg = msg;
+    if (celebrateTimer) clearTimeout(celebrateTimer);
+    celebrateTimer = setTimeout(() => {
+      celebrateMsg = null;
+      renderCockpit();
+    }, 6000);
+  }
+
+  function runTick() {
+    const now = Date.now();
+    const todayKey = C.toDateKey(now);
+    const dayChanged = todayKey !== lastDayKey;
+    if (dayChanged) lastDayKey = todayKey;
+
+    const prevMetrics = C.computeHomeMetrics(state, now);
+    const events = C.tickTimer(state, now);
+
+    if (events.completedSession) {
+      // Re-read storage and merge so two windows never log the same session twice
+      const fresh = C.loadFromStorage(window.localStorage, STORAGE_KEY, now).state;
+      state.sessions = C.mergeSessionLists(fresh.sessions, state.sessions);
+    }
+
+    if (events.reminderDue) {
+      sendNotification(
+        'Grand Dial',
+        `${state.settings.reminderMinutes} min left in ${C.projectName(state, state.selectedProjectId)}`,
+        false
+      );
+    }
+
+    if (events.alarmStarted) {
+      beginAlarmEffects(events.completedMode, 'complete');
+    }
+
+    if (events.changed) {
+      persist(true);
+      syncFocusSound();
+      const nextMetrics = C.computeHomeMetrics(state, now);
+      if (events.completedSession) {
+        if (nextMetrics.level > prevMetrics.level && state.meta.lastCelebratedLevel !== nextMetrics.level) {
+          state.meta.lastCelebratedLevel = nextMetrics.level;
+          persist(false);
+          showCelebrate(`Level ${nextMetrics.level} reached — steady progress.`);
+        } else if (nextMetrics.allTodayMinutes >= nextMetrics.goalMinutes && state.meta.lastCelebratedGoalDate !== todayKey) {
+          state.meta.lastCelebratedGoalDate = todayKey;
+          persist(false);
+          showCelebrate(`Daily goal reached (${state.settings.dailyGoalHours}h) — well done.`);
+        }
+      }
+      renderAll();
+    } else if (dayChanged) {
+      renderCockpit();
+      renderStats();
+    } else {
+      renderDialTimeOnly();
+    }
+  }
+
+  /* ==================== Rendering ==================== */
+  function updateTitle() {
+    if (state.timer.ringing) return;
+    const digits = C.formatCountdown(state.timer.remainingMs);
+    const modeLabel =
+      state.timer.mode === 'pomodoro'
+        ? C.projectName(state, state.selectedProjectId)
+        : state.timer.mode === 'shortBreak'
+          ? 'Short Break'
+          : 'Long Break';
+    document.title = state.timer.status === 'running' ? `${digits} — ${modeLabel}` : `Grand Dial — ${digits}`;
+  }
+
+  function renderBanners() {
+    const ab = $('banner-audio');
+    if (ab) {
+      const showAudio = audioBlocked && (state.timer.ringing || (state.timer.status === 'running' && state.settings.focusSound !== 'none'));
+      ab.hidden = !showAudio;
+    }
+    const sb = $('banner-storage');
+    if (sb) {
+      sb.hidden = !storageWarning;
+      sb.textContent = storageWarning || '';
+    }
+  }
+
+  function renderDialTimeOnly() {
+    const rem = state.timer.status === 'running' && state.timer.endAt !== null
+      ? Math.max(0, Math.min(state.timer.plannedMs, state.timer.endAt - Date.now()))
+      : state.timer.remainingMs;
+    const digits = $('timer-display');
+    if (digits) digits.textContent = C.formatCountdown(rem);
+    const fill = $('progress-fill');
+    if (fill) {
+      const pct = state.timer.plannedMs > 0 ? Math.min(100, Math.max(0, ((state.timer.plannedMs - rem) / state.timer.plannedMs) * 100)) : 0;
+      fill.style.width = `${pct.toFixed(2)}%`;
+    }
+    updateTitle();
+  }
+
+  function renderDial() {
+    const app = $('app');
+    if (app) {
+      app.setAttribute('data-theme', state.settings.theme);
+      app.classList.toggle('is-dark-running', state.settings.darkModeRunning && state.timer.status === 'running');
+    }
+
+    document.querySelectorAll('.mode-tab').forEach((btn) => {
+      const active = btn.getAttribute('data-mode') === state.timer.mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    const dial = $('dial');
+    if (dial) {
+      dial.classList.toggle('is-ringing', state.timer.ringing);
+      dial.classList.toggle('is-breathing', state.timer.status === 'idle' && state.timer.mode === 'pomodoro' && !state.timer.ringing);
+    }
+
+    const primary = $('btn-primary');
+    if (primary) {
+      primary.classList.toggle('is-ringing', state.timer.ringing);
+      primary.textContent = state.timer.ringing
+        ? 'STOP ALARM'
+        : state.timer.status === 'running'
+          ? 'PAUSE'
+          : 'START';
+    }
+
+    const ringHint = $('ringing-hint');
+    if (ringHint) ringHint.hidden = !state.timer.ringing;
+
+    const sn = $('session-number');
+    if (sn) sn.textContent = `#${state.timer.sessionNumber}`;
+
+    const motto = $('session-motto');
+    if (motto) {
+      motto.textContent =
+        state.timer.mode === 'pomodoro'
+          ? 'Just begin. Messy is fine.'
+          : state.timer.mode === 'shortBreak'
+            ? 'Step away. Rest your eyes.'
+            : 'Deep breath. Long rest.';
+    }
+
+    renderDialTimeOnly();
+  }
+
+  function renderCockpit() {
+    const now = Date.now();
+    const m = C.computeHomeMetrics(state, now);
+    const locked = C.isFocusLocked(state);
+
+    const sel = $('project-select');
+    if (sel) {
+      sel.disabled = locked;
+      sel.replaceChildren();
+      const visible = state.projects.filter((p) => !p.archived || p.id === state.selectedProjectId);
+      for (const p of visible) {
+        const opt = el('option', null, p.name);
+        opt.value = p.id;
+        if (p.id === state.selectedProjectId) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      const noneOpt = el('option', null, 'No project');
+      noneOpt.value = C.NO_PROJECT_ID;
+      if (state.selectedProjectId === C.NO_PROJECT_ID) noneOpt.selected = true;
+      sel.appendChild(noneOpt);
+    }
+
+    const lockLbl = $('project-lock-label');
+    if (lockLbl) lockLbl.hidden = !locked;
+
+    $('metric-today-hours').textContent = C.formatHoursDec(m.projectTodayMinutes);
+    $('metric-today-sessions').textContent = `${m.projectTodayCount} ${m.projectTodayCount === 1 ? 'session' : 'sessions'}`;
+    $('metric-avg-hours').textContent = C.formatHoursDec(m.projectWeekAvgMinutes);
+    $('metric-avg-project').textContent = m.projectName;
+
+    $('all-projects-summary').textContent =
+      `All projects today: ${C.formatHoursDec(m.allTodayMinutes)} h (${m.allTodayCount} ${m.allTodayCount === 1 ? 'session' : 'sessions'}) · 7-day avg: ${C.formatHoursDec(m.allWeekAvgMinutes)} h/d`;
+    const startNote = m.projectStartingMinutes > 0 ? ` (incl. ${C.formatHoursDec(m.projectStartingMinutes)} h starting)` : '';
+    $('project-total-label').textContent = `Project total: ${C.formatHoursDec(m.projectTotalMinutes)} h${startNote}`;
+
+    $('status-streak').textContent = String(m.streak);
+    $('streak-flame').classList.toggle('is-lit', m.streak > 0);
+    $('status-goal-text').textContent = `${C.formatHoursDec(m.allTodayMinutes)} / ${state.settings.dailyGoalHours}h`;
+    $('goal-progressbar').setAttribute('aria-valuemax', String(Math.round(m.goalMinutes)));
+    $('goal-progressbar').setAttribute('aria-valuenow', String(Math.round(m.allTodayMinutes)));
+    $('goal-progress-fill').style.width = `${m.goalPct.toFixed(1)}%`;
+    $('status-level').textContent = `Lv ${m.level}`;
+    $('status-xp').textContent = `${m.xpInLevel}/${C.XP_PER_LEVEL} XP`;
+
+    const cel = $('celebrate-line');
+    if (cel) {
+      cel.hidden = !celebrateMsg;
+      cel.textContent = celebrateMsg ? `✦ ${celebrateMsg}` : '';
+    }
+  }
+
+  function renderDailyChartSvg(dailySeries) {
+    const W = 640;
+    const H = 200;
+    const padL = 44;
+    const padR = 12;
+    const padT = 14;
+    const padB = 30;
+    const pw = W - padL - padR;
+    const ph = H - padT - padB;
+    const maxVal = Math.max(60, ...dailySeries.map((d) => Math.max(d.minutes, d.rolling)));
+    const maxHrs = Math.ceil(maxVal / 60);
+    const yMax = maxHrs * 60;
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Hours per day with 30-day rolling average' });
+    const steps = Math.min(4, maxHrs);
+    for (let i = 0; i <= steps; i += 1) {
+      const valH = Math.round((maxHrs * i) / steps);
+      const y = padT + ph - ((valH * 60) / yMax) * ph;
+      svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: 'rgba(212,180,131,0.14)', 'stroke-width': 1 }));
+      const lbl = svgEl('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end', fill: 'rgba(244,239,228,0.52)', 'font-size': 13 });
+      lbl.textContent = `${valH}h`;
+      svg.appendChild(lbl);
+    }
+
+    const n = Math.max(1, dailySeries.length);
+    const slot = pw / n;
+    const barW = Math.max(1.2, Math.min(20, slot * 0.7));
+    const pts = [];
+    dailySeries.forEach((d, idx) => {
+      const cx = padL + idx * slot + slot / 2;
+      if (d.minutes > 0) {
+        const bh = Math.max(2, (d.minutes / yMax) * ph);
+        const r = svgEl('rect', {
+          x: cx - barW / 2,
+          y: padT + ph - bh,
+          width: barW,
+          height: bh,
+          rx: Math.min(2, barW / 2),
+          fill: 'rgba(212,180,131,0.38)',
+        });
+        const t = svgEl('title');
+        t.textContent = `${d.dateKey.slice(0, 4)}-${d.dateKey.slice(4, 6)}-${d.dateKey.slice(6, 8)}: ${C.formatHM(d.minutes)}`;
+        r.appendChild(t);
+        svg.appendChild(r);
+      }
+      pts.push(`${cx.toFixed(1)},${(padT + ph - (d.rolling / yMax) * ph).toFixed(1)}`);
+    });
+
+    if (pts.length > 1) {
+      svg.appendChild(svgEl('polyline', {
+        fill: 'none',
+        stroke: '#f8ebcd',
+        'stroke-width': 2,
+        'stroke-linejoin': 'round',
+        'stroke-linecap': 'round',
+        points: pts.join(' '),
+      }));
+    }
+
+    const tickCount = Math.min(5, n);
+    for (let i = 0; i < tickCount; i += 1) {
+      const idx = tickCount === 1 ? 0 : Math.round((i * (n - 1)) / (tickCount - 1));
+      const d = dailySeries[idx];
+      if (!d) continue;
+      const lbl = svgEl('text', { x: padL + idx * slot + slot / 2, y: H - 6, 'text-anchor': 'middle', fill: 'rgba(244,239,228,0.52)', 'font-size': 13 });
+      lbl.textContent = `${d.dateKey.slice(4, 6)}/${d.dateKey.slice(6, 8)}`;
+      svg.appendChild(lbl);
+    }
+    return svg;
+  }
+
+  function renderStats() {
+    const st = C.computeStats(state, Date.now());
+
+    document.querySelectorAll('[data-range]').forEach((b) => {
+      b.classList.toggle('is-active', b.getAttribute('data-range') === state.statsRange);
+    });
+    document.querySelectorAll('[data-scope]').forEach((b) => {
+      b.classList.toggle('is-active', b.getAttribute('data-scope') === state.statsScope);
+    });
+
+    // Summary sentence
+    const sumEl = $('stats-summary');
+    sumEl.replaceChildren();
+    if (st.loggedMinutes <= 0 && st.startingMinutes <= 0) {
+      sumEl.textContent = 'No completed focus sessions in this view yet. Complete a session to build your history.';
+    } else {
+      const since = C.dateFromKey(st.earliestInScope || st.startKey).toLocaleDateString([], {
+        weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+      });
+      sumEl.appendChild(document.createTextNode('Since '));
+      sumEl.appendChild(el('strong', null, since));
+      sumEl.appendChild(document.createTextNode(` (${st.totalDays} ${st.totalDays === 1 ? 'day' : 'days'}) you completed `));
+      sumEl.appendChild(el('strong', null, `${st.sessionCount} ${st.sessionCount === 1 ? 'session' : 'sessions'}`));
+      sumEl.appendChild(document.createTextNode(', for a total of '));
+      sumEl.appendChild(el('strong', null, C.formatHM(st.totalWithStarting)));
+      sumEl.appendChild(document.createTextNode(' — averaging '));
+      sumEl.appendChild(el('strong', null, `${C.formatHM(st.dailyAvgMinutes)} / day`));
+      sumEl.appendChild(document.createTextNode('.'));
+      if (st.startingMinutes > 0) {
+        sumEl.appendChild(document.createTextNode(` (Includes ${C.formatHM(st.startingMinutes)} starting hours in total only.)`));
+      }
+    }
+
+    // Week strip (ordered by weekStart)
+    const ws = $('week-strip');
+    ws.replaceChildren();
+    const weekTotal = st.weekStrip.reduce((sum, d) => sum + d.minutes, 0);
+    const weekMax = Math.max(state.settings.dailyGoalHours * 60, ...st.weekStrip.map((d) => d.minutes));
+    const bestMin = Math.max(0, ...st.weekStrip.map((d) => d.minutes));
+    $('week-strip-total').textContent = `${C.formatHM(weekTotal)} this week`;
+    for (const d of st.weekStrip) {
+      const col = el('div', 'week-day');
+      if (d.minutes > 0) col.classList.add('has-focus');
+      if (d.isToday) col.classList.add('is-today');
+      if (bestMin > 0 && d.minutes === bestMin) {
+        const crown = svgEl('svg', { viewBox: '0 0 24 18', width: 15, height: 11, fill: 'currentColor', class: 'week-crown', 'aria-hidden': 'true' });
+        crown.appendChild(svgEl('path', { d: 'M2 15.5 0.5 4.2l5.7 4.4L12 1.5l5.8 7.1 5.7-4.4L22 15.5H2Z' }));
+        col.appendChild(crown);
+      }
+      const well = el('div', 'week-bar-well');
+      const fill = el('div', 'week-bar-fill');
+      fill.style.height = `${d.minutes > 0 ? Math.max(6, (d.minutes / weekMax) * 100) : 0}%`;
+      well.appendChild(fill);
+      col.appendChild(well);
+      const hrs = d.minutes / 60;
+      col.appendChild(el('span', 'week-val', d.minutes > 0 ? (hrs < 0.1 ? `${hrs.toFixed(2)}h` : `${hrs.toFixed(1)}h`) : '—'));
+      col.appendChild(el('span', 'week-lbl', d.label));
+      ws.appendChild(col);
+    }
+
+    // Daily chart
+    const dc = $('daily-chart');
+    dc.replaceChildren(renderDailyChartSvg(st.dailySeries));
+
+    // Weekday averages
+    const wc = $('weekday-chart');
+    wc.replaceChildren();
+    const wdMax = Math.max(1, ...st.weekdayAvgs.map((w) => w.avgMinutes));
+    for (const w of st.weekdayAvgs) {
+      const row = el('div', 'wd-row');
+      row.appendChild(el('span', 'wd-name', w.name));
+      const tr = el('div', 'wd-track');
+      const fl = el('div', 'wd-fill');
+      fl.style.width = `${w.avgMinutes > 0 ? Math.max(2, (w.avgMinutes / wdMax) * 100) : 0}%`;
+      tr.appendChild(fl);
+      row.appendChild(tr);
+      row.appendChild(el('span', 'wd-val', C.formatHM(w.avgMinutes)));
+      wc.appendChild(row);
+    }
+
+    // Hourly activity 00..23
+    $('hourly-format-note').textContent = state.settings.hourFormat === '12h' ? '12-hour format' : '24-hour format';
+    const hc = $('hourly-chart');
+    hc.replaceChildren();
+    const hrMax = Math.max(1, ...st.hourAvgs);
+    st.hourAvgs.forEach((avgM, h) => {
+      const col = el('div', 'hr-col');
+      const lbl = C.formatHourLabel(h, state.settings.hourFormat);
+      col.setAttribute('title', `${lbl}: avg ${Math.round(avgM)} min/day`);
+      const well = el('div', 'hr-well');
+      const fill = el('div', 'hr-fill');
+      fill.style.height = `${avgM > 0 ? Math.max(6, (avgM / hrMax) * 100) : 0}%`;
+      well.appendChild(fill);
+      col.appendChild(well);
+      col.appendChild(el('span', 'hr-lbl', lbl));
+      hc.appendChild(col);
+    });
+
+    // Projects table
+    const tbody = $('projects-table-body');
+    tbody.replaceChildren();
+    for (const r of st.projectRows) {
+      const tr = el('tr', r.id === state.selectedProjectId ? 'is-selected' : '');
+      tr.addEventListener('click', () => {
+        if (C.isFocusLocked(state)) return;
+        C.selectProject(state, r.id, Date.now());
+        persist(true);
+        renderAll();
+      });
+      const tdName = el('td', null, r.name);
+      if (r.archived) tdName.appendChild(el('span', 'row-tag', 'archived'));
+      if (r.startingMinutes > 0) tdName.appendChild(el('span', 'row-tag', `+${C.formatHoursDec(r.startingMinutes)}h start`));
+      tr.appendChild(tdName);
+      tr.appendChild(el('td', null, C.formatHM(r.minutes)));
+      const pct = st.tableSum > 0 ? Math.round((r.minutes / st.tableSum) * 100) : 0;
+      tr.appendChild(el('td', null, `${pct}%`));
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderProjectsDialog() {
+    const list = $('projects-dialog-list');
+    list.replaceChildren();
+    const errEl = $('projects-error');
+
+    if (state.projects.length === 0) {
+      list.appendChild(el('p', 'dialog-note', 'No projects yet. Add one above to track sessions by project.'));
+      return;
+    }
+
+    for (const p of state.projects) {
+      const item = el('div', p.archived ? 'proj-item is-archived' : 'proj-item');
+      if (editingProjectId === p.id) {
+        const er = el('div', 'proj-edit-row');
+        const eName = el('input', 'gd-input');
+        eName.type = 'text';
+        eName.maxLength = C.MAX_PROJECT_NAME_LEN;
+        eName.value = p.name;
+        const eStart = el('input', 'gd-input');
+        eStart.type = 'number';
+        eStart.min = '0';
+        eStart.step = '0.1';
+        eStart.value = String(p.startingHours || 0);
+        const saveBtn = el('button', 'pill-btn pill-btn-gold', 'Save');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', () => {
+          const res = C.updateProject(state, p.id, eName.value, eStart.value, Date.now());
+          if (!res.ok) {
+            errEl.textContent = res.error;
+            errEl.hidden = false;
+            return;
+          }
+          errEl.hidden = true;
+          editingProjectId = null;
+          persist(true);
+          renderAll();
+          renderProjectsDialog();
+        });
+        const cancelBtn = el('button', 'pill-btn', 'Cancel');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          errEl.hidden = true;
+          editingProjectId = null;
+          renderProjectsDialog();
+        });
+        er.appendChild(eName);
+        er.appendChild(eStart);
+        er.appendChild(saveBtn);
+        er.appendChild(cancelBtn);
+        item.appendChild(er);
+      } else {
+        const info = el('div');
+        info.appendChild(el('div', 'proj-item-name', p.name + (p.archived ? ' (archived)' : '')));
+        const tot = C.projectTotalMinutes(state, p.id);
+        const meta = p.startingHours > 0 ? `${C.formatHM(tot)} total (${p.startingHours}h starting)` : `${C.formatHM(tot)} total`;
+        info.appendChild(el('div', 'proj-item-meta', meta));
+        item.appendChild(info);
+
+        const acts = el('div', 'proj-item-actions');
+        const bEdit = el('button', 'pill-btn', 'Edit');
+        bEdit.type = 'button';
+        bEdit.addEventListener('click', () => {
+          errEl.hidden = true;
+          editingProjectId = p.id;
+          renderProjectsDialog();
+        });
+        const bArch = el('button', 'pill-btn', p.archived ? 'Restore' : 'Archive');
+        bArch.type = 'button';
+        bArch.addEventListener('click', () => {
+          const res = C.toggleArchiveProject(state, p.id, Date.now());
+          if (!res.ok) {
+            errEl.textContent = res.error;
+            errEl.hidden = false;
+            return;
+          }
+          errEl.hidden = true;
+          persist(true);
+          renderAll();
+          renderProjectsDialog();
+        });
+        const bDel = el('button', 'pill-btn', 'Delete');
+        bDel.type = 'button';
+        bDel.addEventListener('click', () => {
+          if (!window.confirm(`Delete "${p.name}"? Logged sessions will move to "No project".`)) return;
+          const res = C.deleteProject(state, p.id, Date.now());
+          if (!res.ok) {
+            errEl.textContent = res.error;
+            errEl.hidden = false;
+            return;
+          }
+          errEl.hidden = true;
+          persist(true);
+          renderAll();
+          renderProjectsDialog();
+        });
+        acts.appendChild(bEdit);
+        acts.appendChild(bArch);
+        acts.appendChild(bDel);
+        item.appendChild(acts);
+      }
+      list.appendChild(item);
+    }
+  }
+
+  function hydrateSettingsDialog() {
+    const s = state.settings;
+    $('set-pomodoro').value = s.pomodoroMinutes;
+    $('set-short').value = s.shortBreakMinutes;
+    $('set-long').value = s.longBreakMinutes;
+    $('set-auto-breaks').checked = s.autoStartBreaks;
+    $('set-auto-pomo').checked = s.autoStartPomodoros;
+    $('set-interval').value = s.longBreakInterval;
+    $('set-alarm-sound').value = s.alarmSound;
+    $('set-alarm-vol').value = s.alarmVolume;
+    $('val-alarm-vol').textContent = s.alarmVolume;
+    $('set-ring-until-stop').checked = s.ringUntilStop;
+    $('set-alarm-repeat').value = s.alarmRepeat;
+    $('set-focus-sound').value = s.focusSound;
+    $('set-focus-vol').value = s.focusVolume;
+    $('val-focus-vol').textContent = s.focusVolume;
+    $('set-theme').value = s.theme;
+    $('set-hour-format').value = s.hourFormat;
+    $('set-dark-running').checked = s.darkModeRunning;
+    $('set-notif-enabled').checked = s.notificationsEnabled;
+    $('set-reminder').value = s.reminderMinutes;
+    $('set-week-start').value = s.weekStart;
+    $('set-daily-goal').value = s.dailyGoalHours;
+    $('notif-permission-status').textContent = notificationStatusText();
+  }
+
+  function renderAll() {
+    renderDial();
+    renderCockpit();
+    renderStats();
+    renderBanners();
+  }
+
+  /* ==================== Event wiring ==================== */
+  function bindEvents() {
+    $('btn-primary').addEventListener('click', handlePrimaryButton);
+    $('btn-reset').addEventListener('click', handleReset);
+    $('btn-skip').addEventListener('click', handleSkip);
+    $('btn-enable-sound').addEventListener('click', async () => {
+      await audio.unlock();
+      if (state.timer.ringing) {
+        audio.startAlarm({
+          sound: state.settings.alarmSound,
+          volume: state.settings.alarmVolume,
+          ringUntilStop: state.settings.ringUntilStop,
+          repeat: state.settings.alarmRepeat,
+        });
+      }
+      renderBanners();
+    });
+
+    document.querySelectorAll('.mode-tab').forEach((btn) => {
+      btn.addEventListener('click', () => handleSwitchMode(btn.getAttribute('data-mode')));
+    });
+
+    $('project-select').addEventListener('change', (e) => {
+      const res = C.selectProject(state, e.target.value, Date.now());
+      if (!res.ok) {
+        renderCockpit();
+        return;
+      }
+      persist(true);
+      renderAll();
+    });
+
+    const openProjects = () => {
+      $('projects-error').hidden = true;
+      editingProjectId = null;
+      renderProjectsDialog();
+      $('projects-dialog').showModal();
+    };
+    $('btn-open-projects').addEventListener('click', openProjects);
+    $('btn-manage-inline').addEventListener('click', openProjects);
+    $('btn-close-projects').addEventListener('click', () => $('projects-dialog').close());
+
+    $('form-add-project').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = $('projects-error');
+      const res = C.addProject(state, $('input-project-name').value, $('input-project-start').value, Date.now());
+      if (!res.ok) {
+        errEl.textContent = res.error;
+        errEl.hidden = false;
+        return;
+      }
+      errEl.hidden = true;
+      $('input-project-name').value = '';
+      $('input-project-start').value = '';
+      persist(true);
+      renderAll();
+      renderProjectsDialog();
+    });
+
+    $('btn-open-settings').addEventListener('click', () => {
+      hydrateSettingsDialog();
+      $('settings-dialog').showModal();
+    });
+    $('btn-close-settings').addEventListener('click', () => $('settings-dialog').close());
+    $('btn-settings-projects').addEventListener('click', () => {
+      $('settings-dialog').close();
+      openProjects();
+    });
+
+    $('btn-small-window').addEventListener('click', () => {
+      const url = window.location.href;
+      window.open(url, 'grand_dial_mini', 'width=440,height=560,resizable=yes');
+    });
+
+    // Settings bindings
+    const applyPatch = (patch) => {
+      C.updateSettings(state, patch, Date.now());
+      persist(true);
+      syncFocusSound();
+      renderAll();
+    };
+    $('set-pomodoro').addEventListener('change', (e) => applyPatch({ pomodoroMinutes: e.target.value }));
+    $('set-short').addEventListener('change', (e) => applyPatch({ shortBreakMinutes: e.target.value }));
+    $('set-long').addEventListener('change', (e) => applyPatch({ longBreakMinutes: e.target.value }));
+    $('set-auto-breaks').addEventListener('change', (e) => applyPatch({ autoStartBreaks: e.target.checked }));
+    $('set-auto-pomo').addEventListener('change', (e) => applyPatch({ autoStartPomodoros: e.target.checked }));
+    $('set-interval').addEventListener('change', (e) => applyPatch({ longBreakInterval: e.target.value }));
+    $('set-alarm-sound').addEventListener('change', (e) => applyPatch({ alarmSound: e.target.value }));
+    $('set-alarm-vol').addEventListener('input', (e) => {
+      $('val-alarm-vol').textContent = e.target.value;
+      applyPatch({ alarmVolume: e.target.value });
+    });
+    $('set-ring-until-stop').addEventListener('change', (e) => applyPatch({ ringUntilStop: e.target.checked }));
+    $('set-alarm-repeat').addEventListener('change', (e) => applyPatch({ alarmRepeat: e.target.value }));
+    $('set-focus-sound').addEventListener('change', (e) => applyPatch({ focusSound: e.target.value }));
+    $('set-focus-vol').addEventListener('input', (e) => {
+      $('val-focus-vol').textContent = e.target.value;
+      applyPatch({ focusVolume: e.target.value });
+    });
+    $('set-theme').addEventListener('change', (e) => applyPatch({ theme: e.target.value }));
+    $('set-hour-format').addEventListener('change', (e) => applyPatch({ hourFormat: e.target.value }));
+    $('set-dark-running').addEventListener('change', (e) => applyPatch({ darkModeRunning: e.target.checked }));
+    $('set-reminder').addEventListener('change', (e) => applyPatch({ reminderMinutes: e.target.value }));
+    $('set-week-start').addEventListener('change', (e) => applyPatch({ weekStart: e.target.value }));
+    $('set-daily-goal').addEventListener('change', (e) => applyPatch({ dailyGoalHours: e.target.value }));
+    $('set-notif-enabled').addEventListener('change', async (e) => {
+      applyPatch({ notificationsEnabled: e.target.checked });
+      if (e.target.checked && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch (_) {}
+      }
+      $('notif-permission-status').textContent = notificationStatusText();
+    });
+
+    $('btn-test-alarm').addEventListener('click', async () => {
+      await audio.unlock();
+      $('settings-dialog').close();
+      C.triggerTestAlarm(state, Date.now());
+      persist(false);
+      beginAlarmEffects(state.timer.mode, 'test');
+      renderDial();
+    });
+
+    // Stats filters
+    document.querySelectorAll('[data-range]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.statsRange = b.getAttribute('data-range');
+        persist(false);
+        renderStats();
+      });
+    });
+    document.querySelectorAll('[data-scope]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.statsScope = b.getAttribute('data-scope');
+        persist(false);
+        renderStats();
+      });
+    });
+
+    // Export / Import JSON
+    $('btn-export-json').addEventListener('click', () => {
+      const json = C.exportPayload(state);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `grand-dial-${C.toDateKey(Date.now())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    $('btn-import-json').addEventListener('click', () => $('input-import-file').click());
+    $('input-import-file').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = C.validateImportPayload(reader.result);
+        if (!res.ok) {
+          storageWarning = `Import cancelled — ${res.error} Your existing data was kept intact.`;
+          renderBanners();
+          return;
+        }
+        if (!window.confirm(`Import ${res.state.projects.length} projects and ${res.state.sessions.length} sessions? This replaces current local data.`)) {
+          return;
+        }
+        const wasRunning = state.timer.status === 'running';
+        state = res.state;
+        if (wasRunning) C.resetTimer(state, Date.now());
+        storageWarning = null;
+        persist(true);
+        syncFocusSound();
+        renderAll();
+      };
+      reader.readAsText(file);
+    });
+
+    // Keyboard shortcuts: strictly guarded when typing or when a dialog is open!
+    document.addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+        return;
+      }
+      // If any <dialog> is open, leave Space & Escape completely to the dialog
+      if (document.querySelector('dialog[open]')) return;
+
+      if (e.code === 'Escape') {
+        if (state.timer.ringing) {
+          e.preventDefault();
+          handleStopAlarm();
+        }
+        return;
+      }
+      if (e.code === 'Space') {
+        if (tag === 'BUTTON' || tag === 'A') return;
+        e.preventDefault();
+        handlePrimaryButton();
+      }
+    });
+
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === STORAGE_KEY) syncFromStorage();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') runTick();
+    });
+  }
+
+  /* ==================== Boot ==================== */
+  bindEvents();
+  if (state.timer.ringing) {
+    // Reloaded while alarm was ringing: mark audio blocked until user gesture unlocks it
+    beginAlarmEffects(state.timer.ringingMode, state.timer.ringingReason);
+  }
+  syncFocusSound();
+  renderAll();
+  runTick();
+  window.setInterval(runTick, 250);
+
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+})();
