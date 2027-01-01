@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#000000" />
+  <title>Grand Dial — Focus &amp; Projects</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,500;0,600;1,400&family=Geist:wght@300..700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" data-theme="grand-dial">
+    <div id="progress-rail" aria-hidden="true"><div id="progress-fill"></div></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" width="22" height="22" />
+        <span class="brand-name">Grand Dial</span>
+      </div>
+      <nav class="topbar-actions" aria-label="App controls">
+        <button id="btn-small-window" class="pill-btn" type="button" title="Open compact window">Mini</button>
+        <button id="btn-open-projects" class="pill-btn" type="button">Projects</button>
+        <button id="btn-open-settings" class="pill-btn" type="button">Settings</button>
+      </nav>
+    </header>
+
+    <div id="banner-audio" class="notice-banner" role="alert" hidden>
+      <span>Sound is blocked by your browser after reload.</span>
+      <button id="btn-enable-sound" class="pill-btn pill-btn-gold" type="button">Click to enable sound</button>
+    </div>
+
+    <div id="banner-storage" class="notice-banner" role="status" hidden></div>
+
+    <main class="split-shell">
+      <!-- LEFT PANE: 400px dial with mode tabs above it (fixed in view at 1366x660) -->
+      <section class="left-pane" aria-label="Focus timer">
+        <div class="mode-tabs" role="tablist" aria-label="Timer mode">
+          <button type="button" role="tab" class="mode-tab is-active" data-mode="pomodoro" aria-selected="true">Pomodoro</button>
+          <button type="button" role="tab" class="mode-tab" data-mode="shortBreak" aria-selected="false">Short Break</button>
+          <button type="button" role="tab" class="mode-tab" data-mode="longBreak" aria-selected="false">Long Break</button>
+        </div>
+
+        <div id="dial" class="dial">
+          <div id="breath-cue" class="breath-cue" aria-hidden="true">breathe in</div>
+          <div id="timer-display" class="timer-digits" aria-live="off">60:00</div>
+          <div class="dial-controls">
+            <button id="btn-primary" class="crown-btn" type="button">START</button>
+            <div class="dial-sub-actions">
+              <button id="btn-reset" class="icon-btn" type="button" title="Reset session" aria-label="Reset session">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <path d="M3 3v5h5" />
+                </svg>
+              </button>
+              <button id="btn-skip" class="icon-btn" type="button" title="Skip to next stage" aria-label="Skip to next stage">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="M5 4v16l11-8L5 4zm12 0h2v16h-2V4z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="session-meta">
+          <div class="session-round"><span id="session-number">#1</span></div>
+          <p id="session-motto" class="session-motto">Just begin. Messy is fine.</p>
+          <p id="ringing-hint" class="ringing-hint" hidden>Alarm ringing — click Stop Alarm, press Space, or Esc</p>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: independently scrollable cockpit + stats (thin dividers, no nested boxes) -->
+      <section class="right-pane" aria-label="Project overview and statistics">
+        <div class="cockpit">
+          <div class="row-divider project-row">
+            <div class="row-head">
+              <label for="project-select" class="eyebrow">Current Project</label>
+              <span id="project-lock-label" class="lock-label" hidden>Locked during focus</span>
+            </div>
+            <div class="project-select-line">
+              <div class="select-wrap">
+                <select id="project-select" aria-label="Current project"></select>
+                <svg class="select-chevron" viewBox="0 0 12 8" width="12" height="8" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M1 1.5 6 6.5 11 1.5" />
+                </svg>
+              </div>
+              <button id="btn-manage-inline" class="text-btn" type="button">Manage</button>
+            </div>
+          </div>
+
+          <div class="row-divider metric-row">
+            <div class="metric-left">
+              <span class="eyebrow">Today</span>
+              <span id="metric-today-sessions" class="metric-sub">0 sessions</span>
+            </div>
+            <div class="metric-right">
+              <span id="metric-today-hours" class="hero-digit">0.0</span><span class="hero-unit">h</span>
+            </div>
+          </div>
+
+          <div class="row-divider metric-row">
+            <div class="metric-left">
+              <span class="eyebrow">Daily Average · Last 7 Days</span>
+              <span id="metric-avg-project" class="metric-sub">No project</span>
+            </div>
+            <div class="metric-right">
+              <span id="metric-avg-hours" class="hero-digit">0.0</span><span class="hero-unit">h/d</span>
+            </div>
+          </div>
+
+          <div class="row-divider all-projects-row">
+            <span id="all-projects-summary">All projects today: 0.0 h (0 sessions) · 7-day avg: 0.0 h/d</span>
+            <span id="project-total-label">Project total: 0.0 h</span>
+          </div>
+
+          <div class="compact-status-row">
+            <span class="status-item">
+              <svg id="streak-flame" class="flame-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <path d="M12 2.2c.4 3.4-2.1 5.1-3.1 7.3-.6 1.2-.6 2.7.2 3.7.4-.9 1-1.7 1.9-2.2-.2 1.8.8 3.2 2 4.1 1.3-1.2 1.7-2.9 1.1-4.5 1.9 1.3 3.4 3.5 3.4 6.1A5.5 5.5 0 0 1 12 22a5.5 5.5 0 0 1-5.5-5.5c0-2.8 1.5-5.2 3.4-7.4C11.1 7.6 12.1 5.4 12 2.2Z" />
+              </svg>
+              <strong id="status-streak">0</strong> day streak
+            </span>
+            <span class="status-goal">
+              <span id="status-goal-text">0.0 / 2h</span>
+              <span class="thin-track" role="progressbar" id="goal-progressbar" aria-label="Daily focus goal" aria-valuemin="0" aria-valuemax="120" aria-valuenow="0">
+                <span id="goal-progress-fill" class="thin-fill"></span>
+              </span>
+            </span>
+            <span class="status-item">
+              <strong id="status-level">Lv 1</strong> · <span id="status-xp">0/300 XP</span>
+            </span>
+          </div>
+
+          <div id="celebrate-line" class="celebrate-line" role="status" aria-live="polite" hidden></div>
+        </div>
+
+        <!-- STATS (scrolls cleanly inside the right pane) -->
+        <section id="stats-section" class="stats-section" aria-label="Statistics">
+          <div class="stats-header">
+            <h2 class="section-title">Stats</h2>
+            <div class="filter-bar">
+              <div class="seg-group" role="group" aria-label="Date range">
+                <button type="button" class="seg-btn" data-range="7d">7d</button>
+                <button type="button" class="seg-btn is-active" data-range="30d">30d</button>
+                <button type="button" class="seg-btn" data-range="year">Year</button>
+                <button type="button" class="seg-btn" data-range="all">All</button>
+              </div>
+              <div class="seg-group" role="group" aria-label="Scope">
+                <button type="button" class="seg-btn is-active" data-scope="project">Project</button>
+                <button type="button" class="seg-btn" data-scope="all">All</button>
+              </div>
+            </div>
+          </div>
+
+          <p id="stats-summary" class="stats-summary"></p>
+
+          <div class="stat-block">
+            <div class="block-head">
+              <h3 class="eyebrow">This Week</h3>
+              <span id="week-strip-total" class="muted-text"></span>
+            </div>
+            <div id="week-strip" class="week-strip"></div>
+          </div>
+
+          <div class="stat-block">
+            <div class="block-head">
+              <h3 class="eyebrow">Hours per day</h3>
+              <span class="legend">
+                <span><i class="swatch swatch-bar"></i>Daily</span>
+                <span><i class="swatch swatch-line"></i>30-day avg</span>
+              </span>
+            </div>
+            <div id="daily-chart" class="chart-host"></div>
+          </div>
+
+          <div class="stat-block">
+            <div class="block-head">
+              <h3 class="eyebrow">Average time by weekday</h3>
+            </div>
+            <div id="weekday-chart" class="weekday-list"></div>
+          </div>
+
+          <div class="stat-block">
+            <div class="block-head">
+              <h3 class="eyebrow">Hourly activity</h3>
+              <span id="hourly-format-note" class="muted-text"></span>
+            </div>
+            <div id="hourly-chart" class="hourly-grid"></div>
+          </div>
+
+          <div class="stat-block">
+            <div class="block-head">
+              <h3 class="eyebrow">Projects</h3>
+            </div>
+            <table class="projects-table">
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Hours</th>
+                  <th>Share</th>
+                </tr>
+              </thead>
+              <tbody id="projects-table-body"></tbody>
+            </table>
+          </div>
+
+          <footer class="stats-footer">
+            <span class="muted-text">Local storage only · no cloud tracking</span>
+            <div class="io-actions">
+              <button id="btn-export-json" class="pill-btn" type="button">Export JSON</button>
+              <button id="btn-import-json" class="pill-btn" type="button">Import JSON</button>
+              <input id="input-import-file" type="file" accept="application/json,.json" hidden />
+            </div>
+          </footer>
+        </section>
+      </section>
+    </main>
+
+    <!-- PROJECTS DIALOG -->
+    <dialog id="projects-dialog" class="gd-dialog" aria-labelledby="projects-dialog-title">
+      <div class="dialog-head">
+        <h2 id="projects-dialog-title" class="dialog-title">Projects</h2>
+        <button id="btn-close-projects" class="pill-btn" type="button">Done</button>
+      </div>
+      <form id="form-add-project" class="add-project-form" autocomplete="off">
+        <input id="input-project-name" class="gd-input" type="text" maxlength="80" placeholder="Project name (e.g. DSA)" required />
+        <input id="input-project-start" class="gd-input" type="number" min="0" step="0.1" placeholder="Start hrs" aria-label="Starting hours" />
+        <button class="pill-btn pill-btn-gold" type="submit">Add</button>
+      </form>
+      <p id="projects-error" class="form-error" role="alert" hidden></p>
+      <div id="projects-dialog-list" class="dialog-list"></div>
+      <p class="dialog-note">Starting hours count in totals only — excluded from Today, averages, streak, XP, and charts. Deleting a project moves its logged time to &ldquo;No project&rdquo;.</p>
+    </dialog>
+
+    <!-- SETTINGS DIALOG (No Tasks, No Mobile Alarm, No Todoist, No Webhook) -->
+    <dialog id="settings-dialog" class="gd-dialog" aria-labelledby="settings-dialog-title">
+      <div class="dialog-head">
+        <h2 id="settings-dialog-title" class="dialog-title">Settings</h2>
+        <button id="btn-close-settings" class="pill-btn" type="button">Done</button>
+      </div>
+
+      <div class="settings-scroll">
+        <div class="settings-group">
+          <h3 class="eyebrow">Timer (minutes)</h3>
+          <div class="settings-grid-3">
+            <label class="field">
+              <span>Pomodoro</span>
+              <input id="set-pomodoro" class="gd-input" type="number" min="1" max="180" step="1" />
+            </label>
+            <label class="field">
+              <span>Short Break</span>
+              <input id="set-short" class="gd-input" type="number" min="1" max="60" step="1" />
+            </label>
+            <label class="field">
+              <span>Long Break</span>
+              <input id="set-long" class="gd-input" type="number" min="1" max="90" step="1" />
+            </label>
+          </div>
+          <div class="setting-row">
+            <span>Auto Start Breaks</span>
+            <input id="set-auto-breaks" class="gd-switch" type="checkbox" />
+          </div>
+          <div class="setting-row">
+            <span>Auto Start Pomodoros</span>
+            <input id="set-auto-pomo" class="gd-switch" type="checkbox" />
+          </div>
+          <div class="setting-row">
+            <span>Long Break interval</span>
+            <input id="set-interval" class="gd-input gd-input-num" type="number" min="1" max="12" step="1" />
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="eyebrow">Sound</h3>
+          <div class="setting-row">
+            <span>Alarm Sound</span>
+            <select id="set-alarm-sound" class="gd-input gd-input-sel">
+              <option value="bell">Bell</option>
+              <option value="chime">Chime</option>
+              <option value="digital">Digital</option>
+              <option value="kitchen">Kitchen</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Alarm Volume (<span id="val-alarm-vol">56</span>)</span>
+            <input id="set-alarm-vol" class="gd-range" type="range" min="0" max="100" step="1" />
+          </div>
+          <div class="setting-row">
+            <span>Ring until I stop</span>
+            <input id="set-ring-until-stop" class="gd-switch" type="checkbox" />
+          </div>
+          <div class="setting-row">
+            <span>Repeat (when not looping)</span>
+            <input id="set-alarm-repeat" class="gd-input gd-input-num" type="number" min="1" max="50" step="1" />
+          </div>
+          <div class="setting-row">
+            <span>Focus Sound</span>
+            <select id="set-focus-sound" class="gd-input gd-input-sel">
+              <option value="none">None</option>
+              <option value="tick-slow">Ticking Slow</option>
+              <option value="tick-fast">Ticking Fast</option>
+              <option value="white">White Noise</option>
+              <option value="brown">Brown Noise</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Focus Sound Volume (<span id="val-focus-vol">51</span>)</span>
+            <input id="set-focus-vol" class="gd-range" type="range" min="0" max="100" step="1" />
+          </div>
+          <div class="setting-row">
+            <span>Check sound &amp; stop button</span>
+            <button id="btn-test-alarm" class="pill-btn pill-btn-gold" type="button">Test Alarm</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="eyebrow">Theme</h3>
+          <div class="setting-row">
+            <span>Color Theme</span>
+            <select id="set-theme" class="gd-input gd-input-sel">
+              <option value="grand-dial">Champagne Gold</option>
+              <option value="obsidian-silver">Obsidian Silver</option>
+              <option value="warm-bronze">Warm Bronze</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Hour Format</span>
+            <select id="set-hour-format" class="gd-input gd-input-sel">
+              <option value="12h">12-hour</option>
+              <option value="24h">24-hour</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Dark Mode when running</span>
+            <input id="set-dark-running" class="gd-switch" type="checkbox" />
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="eyebrow">Notification</h3>
+          <div class="setting-row">
+            <div>
+              <div>Desktop Notifications</div>
+              <div id="notif-permission-status" class="muted-text">Checking permission…</div>
+            </div>
+            <input id="set-notif-enabled" class="gd-switch" type="checkbox" />
+          </div>
+          <div class="setting-row">
+            <span>Reminder (min before end, 0 = off)</span>
+            <input id="set-reminder" class="gd-input gd-input-num" type="number" min="0" max="60" step="1" />
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="eyebrow">Report</h3>
+          <div class="setting-row">
+            <span>Start of the week</span>
+            <select id="set-week-start" class="gd-input gd-input-sel">
+              <option value="monday">Monday</option>
+              <option value="saturday">Saturday</option>
+              <option value="sunday">Sunday</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Daily goal (hours)</span>
+            <input id="set-daily-goal" class="gd-input gd-input-num" type="number" min="0.5" max="16" step="0.5" />
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="eyebrow">Projects</h3>
+          <div class="setting-row">
+            <span>Add, rename, archive, or delete</span>
+            <button id="btn-settings-projects" class="pill-btn" type="button">Manage Projects</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  </div>
+
+  <script src="./core.js"></script>
+  <script src="./audio.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
