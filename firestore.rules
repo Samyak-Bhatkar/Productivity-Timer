@@ -1,0 +1,94 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: users/{uid}/backups
+// Document ID: state
+// Fields:
+//   - schemaVersion: int (required) - Backup schema version integer
+//   - updatedAt: number (required) - Client/epoch timestamp of last backup write
+//   - dataJson: string (required, max 900000 chars) - Serialized Grand Dial app state JSON
+//   - sessionCount: int (required, >= 0) - Number of recorded sessions in backup
+//   - projectCount: int (required, >= 0) - Number of projects in backup
+//   - updatedBy: string (required, max 32 chars) - Identifier for the device/client writing the backup
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (for user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in both create and update)
+    // ===============================================================
+
+    function isValidBackupState(data) {
+      let allowedFields = [
+        'schemaVersion',
+        'updatedAt',
+        'dataJson',
+        'sessionCount',
+        'projectCount',
+        'updatedBy'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             data.schemaVersion is int &&
+             data.updatedAt is number &&
+             data.dataJson is string &&
+             data.dataJson.size() <= 900000 &&
+             data.sessionCount is int &&
+             data.sessionCount >= 0 &&
+             data.projectCount is int &&
+             data.projectCount >= 0 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() <= 32;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User state backup document: only the owner may get, create, or update
+    // their own users/{uid}/backups/state document. Listing and deleting are
+    // denied to prevent enumeration and accidental wipes.
+    match /users/{uid}/backups/{docId} {
+      allow get: if isOwner(uid) && docId == 'state';
+      allow create: if isOwner(uid) && docId == 'state' && isValidBackupState(request.resource.data);
+      allow update: if isOwner(uid) && docId == 'state' && isValidBackupState(request.resource.data);
+      allow list, delete: if false;
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

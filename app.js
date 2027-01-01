@@ -68,6 +68,9 @@
     if (broadcast && bc) {
       try { bc.postMessage({ t: Date.now() }); } catch (_) {}
     }
+    if (typeof window.__GD_ON_PERSIST__ === 'function') {
+      try { window.__GD_ON_PERSIST__(state); } catch (_) {}
+    }
     renderBanners();
   }
 
@@ -989,6 +992,49 @@
       if (document.visibilityState === 'visible') runTick();
     });
   }
+
+  window.GDAppCloud = {
+    getSnapshot() {
+      return {
+        schemaVersion: state.schemaVersion || 1,
+        updatedAt: (state.meta && state.meta.updatedAt) || Date.now(),
+        dataJson: C.exportPayload(state),
+        sessionCount: state.sessions.length,
+        projectCount: state.projects.length,
+      };
+    },
+    mergeCloudPayload(dataJson) {
+      const res = C.validateImportPayload(dataJson);
+      if (!res.ok) return { ok: false, needsUpload: false };
+      const cloudState = res.state;
+      const mergedSessions = C.mergeSessionLists(state.sessions, cloudState.sessions);
+      const localUpdated = (state.meta && state.meta.updatedAt) || 0;
+      const cloudUpdated = (cloudState.meta && cloudState.meta.updatedAt) || 0;
+      const hadExtraLocalSessions = mergedSessions.length > cloudState.sessions.length;
+      const localWasNewer = localUpdated > cloudUpdated;
+      if (cloudUpdated >= localUpdated) {
+        state.settings = cloudState.settings;
+        state.projects = cloudState.projects;
+        state.selectedProjectId = cloudState.selectedProjectId;
+        state.statsRange = cloudState.statsRange;
+        state.statsScope = cloudState.statsScope;
+        state.meta = cloudState.meta;
+      }
+      state.sessions = mergedSessions;
+      C.saveToStorage(window.localStorage, STORAGE_KEY, state);
+      syncFocusSound();
+      renderAll();
+      return { ok: true, needsUpload: localWasNewer || hadExtraLocalSessions };
+    },
+    setCloudWarning(msg) {
+      if (msg) {
+        storageWarning = msg;
+      } else if (storageWarning && storageWarning.startsWith('Cloud ')) {
+        storageWarning = null;
+      }
+      renderBanners();
+    },
+  };
 
   /* ==================== Boot ==================== */
   bindEvents();
