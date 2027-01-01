@@ -1492,12 +1492,56 @@ button, select, input {
 
 /* Responsive (compact / mini window) */
 @media (max-width: 960px) {
-  #app { height: auto; min-height: 100vh; overflow: auto; }
-  .split-shell { grid-template-columns: 1fr; }
-  .left-pane { border-right: 0; border-bottom: 1px solid var(--hair); padding: 18px 16px; }
-  .right-pane { height: auto; overflow: visible; padding: 24px 20px 56px; }
+  #app { height: auto; min-height: 100vh; min-height: 100dvh; overflow-y: auto; overflow-x: hidden; }
+  .topbar { height: auto; flex-wrap: wrap; gap: 10px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); }
+  .topbar-actions { flex-wrap: wrap; gap: 6px; }
+  .split-shell { grid-template-columns: minmax(0, 1fr); }
+  .left-pane { border-right: 0; border-bottom: 1px solid var(--hair); padding: 18px 16px 22px; }
+  .right-pane { height: auto; overflow: visible; padding: 22px 20px max(56px, env(safe-area-inset-bottom)); }
   .dial { width: min(340px, 84vw); }
+  .metric-sub { max-width: 100%; }
+  .heatmap-scroll { -webkit-overflow-scrolling: touch; }
   .add-project-form, .proj-edit-row, .settings-grid-3 { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  #btn-small-window { display: none; }
+  .gd-dialog { width: min(94vw, 560px); max-height: 90dvh; padding: 18px 16px; border-radius: 14px; }
+  .hourly-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: 6px; row-gap: 12px; }
+  .stats-footer { flex-direction: column; align-items: flex-start; }
+  .io-actions { flex-wrap: wrap; width: 100%; }
+}
+
+@media (max-width: 480px) {
+  .topbar { padding: 10px 14px; padding-top: max(10px, env(safe-area-inset-top)); gap: 8px; }
+  .brand-name { font-size: 21px; }
+  .topbar-actions { width: 100%; justify-content: flex-end; }
+  .pill-btn { padding: 7px 12px; min-height: 36px; }
+  .mode-tabs { flex-wrap: wrap; justify-content: center; gap: 2px; }
+  .mode-tab { padding: 6px 11px; }
+  .dial { width: min(312px, 86vw); }
+  .timer-digits { font-size: clamp(64px, 19vw, 94px); margin-bottom: 14px; }
+  .crown-btn { min-width: 164px; height: 46px; }
+  .crown-btn.is-ringing { min-width: 192px; }
+  .session-motto { font-size: 21px; }
+  .right-pane { padding: 18px 14px max(52px, env(safe-area-inset-bottom)); }
+  #project-select { font-size: 26px; }
+  .metric-row { gap: 10px; }
+  .hero-digit { font-size: clamp(50px, 15vw, 72px); }
+  .hero-unit { font-size: 20px; }
+  .rank-name-btn { font-size: 20px; }
+  .rank-row-right { gap: 10px; flex-wrap: wrap; }
+  .rank-banner { padding: 10px 12px; }
+  .all-projects-row, .compact-status-row { gap: 8px 14px; }
+  .section-title, .dialog-title { font-size: 26px; }
+  .week-strip { gap: 6px; }
+  .wd-row { grid-template-columns: 82px 1fr 60px; gap: 8px; }
+  .projects-table td { max-width: 150px; }
+  .proj-item { grid-template-columns: 1fr; gap: 8px; }
+  .proj-item-actions { justify-content: flex-start; }
+  .setting-row { flex-wrap: wrap; gap: 8px 12px; }
+  .gd-input-sel, .gd-range { width: min(100%, 170px); }
+  .rank-ladder-item { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
