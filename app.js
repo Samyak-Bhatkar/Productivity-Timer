@@ -342,7 +342,21 @@
     updateTitle();
   }
 
+  const SAPPHIRE_FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%23000000'/%3E%3Ccircle cx='64' cy='64' r='48' fill='%23000000' stroke='%232f6bff' stroke-width='5'/%3E%3Cpath d='M22.4 40 A48 48 0 0 1 40 22.4' fill='none' stroke='%23bfd2ff' stroke-width='5' stroke-linecap='round'/%3E%3Cline x1='64' y1='28' x2='64' y2='34' stroke='%23f5f7fa' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='64' y1='94' x2='64' y2='100' stroke='%23f5f7fa' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='28' y1='64' x2='34' y2='64' stroke='%23f5f7fa' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='94' y1='64' x2='100' y2='64' stroke='%23f5f7fa' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='64' y1='64' x2='64' y2='40' stroke='%23f5f7fa' stroke-width='3' stroke-linecap='round'/%3E%3Cline x1='64' y1='64' x2='82' y2='70' stroke='%238e939c' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='64' cy='64' r='3.5' fill='%23f5f7fa'/%3E%3C/svg%3E";
+
+  function applyThemeChrome(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', '#000000');
+    const iconSrc = theme === 'sapphire' ? SAPPHIRE_FAVICON : './icon.svg';
+    const link = document.querySelector('link[rel="icon"]');
+    if (link && link.getAttribute('href') !== iconSrc) link.setAttribute('href', iconSrc);
+    const brandImg = document.querySelector('.brand img');
+    if (brandImg && brandImg.getAttribute('src') !== iconSrc) brandImg.setAttribute('src', iconSrc);
+  }
+
   function renderDial() {
+    applyThemeChrome(state.settings.theme);
     const app = $('app');
     if (app) {
       app.setAttribute('data-theme', state.settings.theme);
@@ -459,8 +473,8 @@
     for (let i = 0; i <= steps; i += 1) {
       const valH = Math.round((maxHrs * i) / steps);
       const y = padT + ph - ((valH * 60) / yMax) * ph;
-      svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: 'rgba(212,180,131,0.14)', 'stroke-width': 1 }));
-      const lbl = svgEl('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end', fill: 'rgba(244,239,228,0.52)', 'font-size': 13 });
+      svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, class: 'chart-grid', 'stroke-width': 1 }));
+      const lbl = svgEl('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end', class: 'chart-label', 'font-size': 13 });
       lbl.textContent = `${valH}h`;
       svg.appendChild(lbl);
     }
@@ -479,7 +493,7 @@
           width: barW,
           height: bh,
           rx: Math.min(2, barW / 2),
-          fill: 'rgba(212,180,131,0.38)',
+          class: 'chart-bar',
         });
         const t = svgEl('title');
         t.textContent = `${d.dateKey.slice(0, 4)}-${d.dateKey.slice(4, 6)}-${d.dateKey.slice(6, 8)}: ${C.formatHM(d.minutes)}`;
@@ -492,7 +506,7 @@
     if (pts.length > 1) {
       svg.appendChild(svgEl('polyline', {
         fill: 'none',
-        stroke: '#f8ebcd',
+        class: 'chart-line',
         'stroke-width': 2,
         'stroke-linejoin': 'round',
         'stroke-linecap': 'round',
@@ -505,7 +519,7 @@
       const idx = tickCount === 1 ? 0 : Math.round((i * (n - 1)) / (tickCount - 1));
       const d = dailySeries[idx];
       if (!d) continue;
-      const lbl = svgEl('text', { x: padL + idx * slot + slot / 2, y: H - 6, 'text-anchor': 'middle', fill: 'rgba(244,239,228,0.52)', 'font-size': 13 });
+      const lbl = svgEl('text', { x: padL + idx * slot + slot / 2, y: H - 6, 'text-anchor': 'middle', class: 'chart-label', 'font-size': 13 });
       lbl.textContent = `${d.dateKey.slice(4, 6)}/${d.dateKey.slice(6, 8)}`;
       svg.appendChild(lbl);
     }

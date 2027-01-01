@@ -20,7 +20,7 @@
   const MAX_PROJECT_NAME_LEN = 80;
   const VALID_MODES = ['pomodoro', 'shortBreak', 'longBreak'];
   const VALID_WEEK_STARTS = ['monday', 'saturday', 'sunday'];
-  const VALID_THEMES = ['grand-dial', 'obsidian-silver', 'warm-bronze'];
+  const VALID_THEMES = ['grand-dial', 'obsidian-silver', 'warm-bronze', 'sapphire'];
   const VALID_ALARMS = ['bell', 'chime', 'digital', 'kitchen'];
   const VALID_FOCUS_SOUNDS = ['none', 'tick-slow', 'tick-fast', 'white', 'brown'];
 
