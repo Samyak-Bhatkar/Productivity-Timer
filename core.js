@@ -1,0 +1,955 @@
+/* Grand Dial — pure state, timer, session, stats, and storage engine.
+ * Works both in the browser (window.GDCore) and in Node.js (module.exports)
+ * so every timer, clock, project, stats, and storage edge case is unit-testable.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.GDCore = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const DEFAULT_STORAGE_KEY = 'grand_dial_app_v1';
+  const NO_PROJECT_ID = '__none__';
+  const XP_PER_MINUTE = 1;
+  const XP_PER_LEVEL = 300;
+  const MAX_PROJECT_NAME_LEN = 80;
+  const VALID_MODES = ['pomodoro', 'shortBreak', 'longBreak'];
+  const VALID_WEEK_STARTS = ['monday', 'saturday', 'sunday'];
+  const VALID_THEMES = ['grand-dial', 'obsidian-silver', 'warm-bronze'];
+  const VALID_ALARMS = ['bell', 'chime', 'digital', 'kitchen'];
+  const VALID_FOCUS_SOUNDS = ['none', 'tick-slow', 'tick-fast', 'white', 'brown'];
+
+  const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function clamp(num, min, max, fallback) {
+    const v = Number(num);
+    if (!Number.isFinite(v)) return fallback;
+    return Math.min(max, Math.max(min, v));
+  }
+
+  function toDateKey(tsOrDate) {
+    const d = tsOrDate instanceof Date ? tsOrDate : new Date(tsOrDate);
+    return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+  }
+
+  function dateFromKey(key) {
+    const s = String(key);
+    return new Date(parseInt(s.slice(0, 4), 10), parseInt(s.slice(4, 6), 10) - 1, parseInt(s.slice(6, 8), 10));
+  }
+
+  function shiftDateKey(key, deltaDays) {
+    const d = dateFromKey(key);
+    d.setDate(d.getDate() + deltaDays);
+    return toDateKey(d);
+  }
+
+  function daysBetweenKeys(startKey, endKey) {
+    const a = dateFromKey(startKey);
+    const b = dateFromKey(endKey);
+    return Math.round(
+      (Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) /
+        86400000
+    );
+  }
+
+  function formatHM(minutes) {
+    const total = Math.max(0, Math.round(Number(minutes) || 0));
+    return `${Math.floor(total / 60)}h ${total % 60}m`;
+  }
+
+  function formatHoursDec(minutes) {
+    return (Math.max(0, Number(minutes) || 0) / 60).toFixed(1);
+  }
+
+  function formatCountdown(ms) {
+    const totalSec = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${pad2(m)}:${pad2(s)}`;
+  }
+
+  function formatHourLabel(hour, hourFormat) {
+    const h = ((hour % 24) + 24) % 24;
+    if (hourFormat === '12h') {
+      if (h === 0) return '12a';
+      if (h < 12) return `${h}a`;
+      if (h === 12) return '12p';
+      return `${h - 12}p`;
+    }
+    return pad2(h);
+  }
+
+  function formatClockTime(ts, hourFormat) {
+    const d = new Date(ts);
+    const h = d.getHours();
+    const m = pad2(d.getMinutes());
+    if (hourFormat === '12h') {
+      const suf = h >= 12 ? 'PM' : 'AM';
+      const h12 = h % 12 || 12;
+      return `${h12}:${m} ${suf}`;
+    }
+    return `${pad2(h)}:${m}`;
+  }
+
+  function makeId(prefix, nowMs) {
+    const t = (typeof nowMs === 'number' ? nowMs : Date.now()).toString(36);
+    const r = Math.random().toString(36).slice(2, 8);
+    return `${prefix}_${t}_${r}`;
+  }
+
+  function defaultSettings() {
+    return {
+      pomodoroMinutes: 60,
+      shortBreakMinutes: 10,
+      longBreakMinutes: 15,
+      autoStartBreaks: false,
+      autoStartPomodoros: false,
+      longBreakInterval: 4,
+      alarmSound: 'bell',
+      alarmVolume: 56,
+      ringUntilStop: true,
+      alarmRepeat: 10,
+      focusSound: 'none',
+      focusVolume: 51,
+      theme: 'grand-dial',
+      hourFormat: '12h',
+      darkModeRunning: false,
+      notificationsEnabled: true,
+      reminderMinutes: 0,
+      weekStart: 'monday',
+      dailyGoalHours: 2,
+    };
+  }
+
+  function sanitizeSettings(raw) {
+    const d = defaultSettings();
+    if (!raw || typeof raw !== 'object') return d;
+    return {
+      pomodoroMinutes: Math.round(clamp(raw.pomodoroMinutes, 1, 180, d.pomodoroMinutes)),
+      shortBreakMinutes: Math.round(clamp(raw.shortBreakMinutes, 1, 60, d.shortBreakMinutes)),
+      longBreakMinutes: Math.round(clamp(raw.longBreakMinutes, 1, 90, d.longBreakMinutes)),
+      autoStartBreaks: Boolean(raw.autoStartBreaks),
+      autoStartPomodoros: Boolean(raw.autoStartPomodoros),
+      longBreakInterval: Math.round(clamp(raw.longBreakInterval, 1, 12, d.longBreakInterval)),
+      alarmSound: VALID_ALARMS.includes(raw.alarmSound) ? raw.alarmSound : d.alarmSound,
+      alarmVolume: Math.round(clamp(raw.alarmVolume, 0, 100, d.alarmVolume)),
+      ringUntilStop: raw.ringUntilStop !== undefined ? Boolean(raw.ringUntilStop) : d.ringUntilStop,
+      alarmRepeat: Math.round(clamp(raw.alarmRepeat, 1, 50, d.alarmRepeat)),
+      focusSound: VALID_FOCUS_SOUNDS.includes(raw.focusSound) ? raw.focusSound : d.focusSound,
+      focusVolume: Math.round(clamp(raw.focusVolume, 0, 100, d.focusVolume)),
+      theme: VALID_THEMES.includes(raw.theme) ? raw.theme : d.theme,
+      hourFormat: raw.hourFormat === '24h' ? '24h' : '12h',
+      darkModeRunning: Boolean(raw.darkModeRunning),
+      notificationsEnabled: raw.notificationsEnabled !== undefined ? Boolean(raw.notificationsEnabled) : d.notificationsEnabled,
+      reminderMinutes: Math.round(clamp(raw.reminderMinutes, 0, 60, d.reminderMinutes)),
+      weekStart: VALID_WEEK_STARTS.includes(raw.weekStart) ? raw.weekStart : d.weekStart,
+      dailyGoalHours: Math.round(clamp(raw.dailyGoalHours, 0.5, 16, d.dailyGoalHours) * 2) / 2,
+    };
+  }
+
+  function getModeDurationMs(settings, mode) {
+    if (mode === 'shortBreak') return settings.shortBreakMinutes * 60000;
+    if (mode === 'longBreak') return settings.longBreakMinutes * 60000;
+    return settings.pomodoroMinutes * 60000;
+  }
+
+  function defaultState(nowMs) {
+    const s = defaultSettings();
+    return {
+      version: 1,
+      settings: s,
+      selectedProjectId: NO_PROJECT_ID,
+      projects: [], // [{ id, name, archived, startingHours, createdAt }]
+      sessions: [], // [{ id, projectId, endAt, dateKey, minutes }]
+      timer: {
+        mode: 'pomodoro',
+        status: 'idle', // 'idle' | 'running' | 'paused'
+        plannedMs: getModeDurationMs(s, 'pomodoro'),
+        remainingMs: getModeDurationMs(s, 'pomodoro'),
+        endAt: null,
+        sessionId: null,
+        sessionProjectId: null,
+        completedFocusInCycle: 0,
+        sessionNumber: 1,
+        reminderFired: false,
+        ringing: false,
+        ringingMode: null,
+        ringingReason: null, // 'complete' | 'test'
+      },
+      statsRange: '30d', // '7d' | '30d' | 'year' | 'all'
+      statsScope: 'project', // 'project' | 'all'
+      meta: {
+        lastCelebratedGoalDate: null,
+        lastCelebratedLevel: null,
+        updatedAt: typeof nowMs === 'number' ? nowMs : Date.now(),
+      },
+    };
+  }
+
+  function sanitizeState(parsed, nowMs) {
+    const base = defaultState(nowMs);
+    if (!parsed || typeof parsed !== 'object') return base;
+    const settings = sanitizeSettings(parsed.settings);
+    const projects = Array.isArray(parsed.projects)
+      ? parsed.projects
+          .filter((p) => p && typeof p.id === 'string' && p.id !== NO_PROJECT_ID && typeof p.name === 'string' && p.name.trim())
+          .map((p) => ({
+            id: p.id,
+            name: p.name.trim().slice(0, MAX_PROJECT_NAME_LEN),
+            archived: Boolean(p.archived),
+            startingHours: Math.max(0, Number.isFinite(Number(p.startingHours)) ? Number(p.startingHours) : 0),
+            createdAt: typeof p.createdAt === 'number' ? p.createdAt : base.meta.updatedAt,
+          }))
+      : [];
+    const validIds = new Set([NO_PROJECT_ID, ...projects.map((p) => p.id)]);
+    const seenSessionIds = new Set();
+    const sessions = [];
+    if (Array.isArray(parsed.sessions)) {
+      for (const s of parsed.sessions) {
+        if (!s || typeof s !== 'object') continue;
+        const mins = Number(s.minutes);
+        if (!Number.isFinite(mins) || mins <= 0 || mins > 720) continue;
+        const endAt = typeof s.endAt === 'number' && Number.isFinite(s.endAt) ? s.endAt : null;
+        const dateKey = typeof s.dateKey === 'string' && /^\d{8}$/.test(s.dateKey) ? s.dateKey : endAt ? toDateKey(endAt) : null;
+        if (!dateKey) continue;
+        const id = typeof s.id === 'string' && s.id ? s.id : makeId('sess', endAt || base.meta.updatedAt);
+        if (seenSessionIds.has(id)) continue;
+        seenSessionIds.add(id);
+        sessions.push({
+          id,
+          projectId: validIds.has(s.projectId) ? s.projectId : NO_PROJECT_ID,
+          endAt: endAt || dateFromKey(dateKey).getTime() + 12 * 3600000,
+          dateKey,
+          minutes: Math.round(mins * 100) / 100,
+        });
+      }
+    }
+
+    const rt = parsed.timer && typeof parsed.timer === 'object' ? parsed.timer : {};
+    const mode = VALID_MODES.includes(rt.mode) ? rt.mode : 'pomodoro';
+    const status = rt.status === 'running' || rt.status === 'paused' ? rt.status : 'idle';
+    const fallbackMs = getModeDurationMs(settings, mode);
+    const plannedMs = Number.isFinite(Number(rt.plannedMs)) && Number(rt.plannedMs) > 0 ? Number(rt.plannedMs) : fallbackMs;
+    const remainingMs = Number.isFinite(Number(rt.remainingMs)) && Number(rt.remainingMs) >= 0 ? Math.min(plannedMs, Number(rt.remainingMs)) : plannedMs;
+    const endAt = status === 'running' && typeof rt.endAt === 'number' && Number.isFinite(rt.endAt) ? rt.endAt : null;
+
+    return {
+      version: 1,
+      settings,
+      selectedProjectId: validIds.has(parsed.selectedProjectId) ? parsed.selectedProjectId : NO_PROJECT_ID,
+      projects,
+      sessions,
+      timer: {
+        mode,
+        status: status === 'running' && endAt === null ? 'paused' : status,
+        plannedMs,
+        remainingMs,
+        endAt,
+        sessionId: typeof rt.sessionId === 'string' ? rt.sessionId : null,
+        sessionProjectId: validIds.has(rt.sessionProjectId) ? rt.sessionProjectId : null,
+        completedFocusInCycle: Math.max(0, Math.round(Number(rt.completedFocusInCycle) || 0)),
+        sessionNumber: Math.max(1, Math.round(Number(rt.sessionNumber) || 1)),
+        reminderFired: Boolean(rt.reminderFired),
+        ringing: Boolean(rt.ringing),
+        ringingMode: VALID_MODES.includes(rt.ringingMode) ? rt.ringingMode : null,
+        ringingReason: rt.ringingReason === 'test' || rt.ringingReason === 'complete' ? rt.ringingReason : null,
+      },
+      statsRange: ['7d', '30d', 'year', 'all'].includes(parsed.statsRange) ? parsed.statsRange : '30d',
+      statsScope: ['project', 'all'].includes(parsed.statsScope) ? parsed.statsScope : 'project',
+      meta: {
+        lastCelebratedGoalDate: parsed.meta && typeof parsed.meta.lastCelebratedGoalDate === 'string' ? parsed.meta.lastCelebratedGoalDate : null,
+        lastCelebratedLevel: parsed.meta && typeof parsed.meta.lastCelebratedLevel === 'number' ? parsed.meta.lastCelebratedLevel : null,
+        updatedAt: parsed.meta && typeof parsed.meta.updatedAt === 'number' ? parsed.meta.updatedAt : base.meta.updatedAt,
+      },
+    };
+  }
+
+  /* ==================== Timer transitions ==================== */
+  function isFocusLocked(state) {
+    return state.timer.mode === 'pomodoro' && state.timer.status === 'running';
+  }
+
+  function startTimer(state, nowMs) {
+    const t = state.timer;
+    if (t.status === 'running') return { state, changed: false };
+    const wasIdle = t.status === 'idle';
+    const plannedMs = wasIdle ? getModeDurationMs(state.settings, t.mode) : t.plannedMs;
+    const nextRem = wasIdle ? plannedMs : (t.remainingMs > 0 ? t.remainingMs : plannedMs);
+    t.status = 'running';
+    t.plannedMs = plannedMs;
+    t.remainingMs = nextRem;
+    t.endAt = nowMs + nextRem;
+    if (!t.sessionId) {
+      t.sessionId = makeId('sess', nowMs);
+      t.sessionProjectId = state.selectedProjectId;
+    }
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  function pauseTimer(state, nowMs) {
+    const t = state.timer;
+    if (t.status !== 'running') return { state, changed: false };
+    const rawRem = t.endAt !== null ? t.endAt - nowMs : t.remainingMs;
+    // Guard against backward system clock jump
+    const rem = rawRem > t.plannedMs + 2000 ? t.plannedMs : Math.max(0, rawRem);
+    t.status = 'paused';
+    t.remainingMs = rem;
+    t.endAt = null;
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  function resetTimer(state, nowMs) {
+    const t = state.timer;
+    const dur = getModeDurationMs(state.settings, t.mode);
+    t.status = 'idle';
+    t.plannedMs = dur;
+    t.remainingMs = dur;
+    t.endAt = null;
+    t.sessionId = null;
+    t.sessionProjectId = null;
+    t.reminderFired = false;
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  function computeNextMode(state, completedFocus) {
+    const t = state.timer;
+    if (t.mode === 'pomodoro') {
+      const nextCount = completedFocus ? t.completedFocusInCycle + 1 : t.completedFocusInCycle;
+      if (nextCount >= state.settings.longBreakInterval) {
+        return { nextMode: 'longBreak', nextCycleCount: 0 };
+      }
+      return { nextMode: 'shortBreak', nextCycleCount: nextCount };
+    }
+    return { nextMode: 'pomodoro', nextCycleCount: t.completedFocusInCycle };
+  }
+
+  function switchMode(state, nextMode, nowMs) {
+    if (!VALID_MODES.includes(nextMode)) return { state, changed: false };
+    const t = state.timer;
+    const dur = getModeDurationMs(state.settings, nextMode);
+    t.mode = nextMode;
+    t.status = 'idle';
+    t.plannedMs = dur;
+    t.remainingMs = dur;
+    t.endAt = null;
+    t.sessionId = null;
+    t.sessionProjectId = null;
+    t.reminderFired = false;
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  function skipTimer(state, nowMs) {
+    // Skipping NEVER logs a session and NEVER advances long-break focus count.
+    const { nextMode } = computeNextMode(state, false);
+    return switchMode(state, nextMode, nowMs);
+  }
+
+  function stopAlarm(state, nowMs) {
+    if (!state.timer.ringing) return { state, changed: false };
+    state.timer.ringing = false;
+    state.timer.ringingMode = null;
+    state.timer.ringingReason = null;
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  function triggerTestAlarm(state, nowMs) {
+    if (state.timer.ringing) return { state, changed: false };
+    state.timer.ringing = true;
+    state.timer.ringingMode = state.timer.mode;
+    state.timer.ringingReason = 'test';
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  function updateSettings(state, patch, nowMs) {
+    const nextSettings = sanitizeSettings({ ...state.settings, ...patch });
+    state.settings = nextSettings;
+    // Update duration immediately ONLY when idle; never disrupt a running/paused session
+    if (state.timer.status === 'idle') {
+      const dur = getModeDurationMs(nextSettings, state.timer.mode);
+      state.timer.plannedMs = dur;
+      state.timer.remainingMs = dur;
+    }
+    state.meta.updatedAt = nowMs;
+    return { state, changed: true };
+  }
+
+  /* Wall-clock tick: handles completion, reminder, sleep/closed recovery, backward clock jump.
+   * Returns events: { completedSession, reminderDue, alarmStarted, clockAdjusted, changed }
+   */
+  function tickTimer(state, nowMs) {
+    const t = state.timer;
+    const events = {
+      changed: false,
+      completedSession: null,
+      completedMode: null,
+      reminderDue: false,
+      alarmStarted: false,
+      clockAdjusted: false,
+    };
+    if (t.status !== 'running' || t.endAt === null) return events;
+
+    const rawRemaining = t.endAt - nowMs;
+
+    // Guard against backward system clock jump (> 2s past plannedMs)
+    if (rawRemaining > t.plannedMs + 2000) {
+      t.remainingMs = t.plannedMs;
+      t.endAt = nowMs + t.plannedMs;
+      events.clockAdjusted = true;
+      events.changed = true;
+      state.meta.updatedAt = nowMs;
+      return events;
+    }
+
+    // Reminder check (only during running focus session when reminderMinutes > 0)
+    const remMin = state.settings.reminderMinutes;
+    if (
+      t.mode === 'pomodoro' &&
+      remMin > 0 &&
+      !t.reminderFired &&
+      rawRemaining > 0 &&
+      rawRemaining <= remMin * 60000
+    ) {
+      t.reminderFired = true;
+      events.reminderDue = true;
+      events.changed = true;
+    }
+
+    if (rawRemaining > 0) {
+      t.remainingMs = rawRemaining;
+      return events;
+    }
+
+    // Session completed! Use original endAt (never late wake-up time) so sleep/midnight are accurate.
+    const finishedMode = t.mode;
+    const finishedAt = t.endAt;
+    const finishedSessionId = t.sessionId || makeId('sess', finishedAt);
+    const finishedProjectId = t.sessionProjectId || state.selectedProjectId;
+    const finishedMinutes = Math.round((t.plannedMs / 60000) * 100) / 100;
+
+    if (finishedMode === 'pomodoro') {
+      const validIds = new Set([NO_PROJECT_ID, ...state.projects.map((p) => p.id)]);
+      const pid = validIds.has(finishedProjectId) ? finishedProjectId : NO_PROJECT_ID;
+      const alreadyExists = state.sessions.some((s) => s.id === finishedSessionId);
+      if (!alreadyExists && finishedMinutes > 0) {
+        const entry = {
+          id: finishedSessionId,
+          projectId: pid,
+          endAt: finishedAt,
+          dateKey: toDateKey(finishedAt),
+          minutes: finishedMinutes,
+        };
+        state.sessions.push(entry);
+        events.completedSession = entry;
+      }
+      t.sessionNumber = (t.sessionNumber || 1) + 1;
+    }
+
+    const { nextMode, nextCycleCount } = computeNextMode(state, finishedMode === 'pomodoro');
+    t.completedFocusInCycle = nextCycleCount;
+    t.mode = nextMode;
+    const nextDur = getModeDurationMs(state.settings, nextMode);
+    t.plannedMs = nextDur;
+    t.remainingMs = nextDur;
+    t.sessionId = null;
+    t.sessionProjectId = null;
+    t.reminderFired = false;
+
+    // Trigger alarm (do not double-start if already ringing)
+    if (!t.ringing) {
+      t.ringing = true;
+      t.ringingMode = finishedMode;
+      t.ringingReason = 'complete';
+      events.alarmStarted = true;
+    } else {
+      t.ringingMode = finishedMode;
+      t.ringingReason = 'complete';
+    }
+
+    const shouldAutoStart =
+      (nextMode === 'pomodoro' && state.settings.autoStartPomodoros) ||
+      (nextMode !== 'pomodoro' && state.settings.autoStartBreaks);
+
+    if (shouldAutoStart) {
+      t.status = 'running';
+      t.endAt = nowMs + nextDur;
+      t.sessionId = makeId('sess', nowMs);
+      t.sessionProjectId = state.selectedProjectId;
+    } else {
+      t.status = 'idle';
+      t.endAt = null;
+    }
+
+    events.completedMode = finishedMode;
+    events.changed = true;
+    state.meta.updatedAt = nowMs;
+    return events;
+  }
+
+  /* ==================== Projects CRUD ==================== */
+  function addProject(state, name, startingHours, nowMs) {
+    const clean = String(name || '').trim().slice(0, MAX_PROJECT_NAME_LEN);
+    if (!clean) return { ok: false, error: 'Project name is required.' };
+    if (clean.toLowerCase() === 'no project') return { ok: false, error: '"No project" is reserved.' };
+    const dup = state.projects.some((p) => !p.archived && p.name.toLowerCase() === clean.toLowerCase());
+    if (dup) return { ok: false, error: 'An active project with that name already exists.' };
+    const startH = Math.max(0, Number.isFinite(Number(startingHours)) ? Number(startingHours) : 0);
+    const id = makeId('proj', nowMs);
+    state.projects.push({
+      id,
+      name: clean,
+      archived: false,
+      startingHours: Math.round(startH * 100) / 100,
+      createdAt: typeof nowMs === 'number' ? nowMs : Date.now(),
+    });
+    if (!isFocusLocked(state)) state.selectedProjectId = id;
+    state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+    return { ok: true, id };
+  }
+
+  function updateProject(state, id, name, startingHours, nowMs) {
+    const p = state.projects.find((x) => x.id === id);
+    if (!p) return { ok: false, error: 'Project not found.' };
+    const clean = String(name || '').trim().slice(0, MAX_PROJECT_NAME_LEN);
+    if (!clean) return { ok: false, error: 'Project name is required.' };
+    if (clean.toLowerCase() === 'no project') return { ok: false, error: '"No project" is reserved.' };
+    const dup = state.projects.some((x) => x.id !== id && !x.archived && x.name.toLowerCase() === clean.toLowerCase());
+    if (dup) return { ok: false, error: 'Another active project already uses that name.' };
+    p.name = clean;
+    p.startingHours = Math.round(Math.max(0, Number.isFinite(Number(startingHours)) ? Number(startingHours) : 0) * 100) / 100;
+    state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+    return { ok: true };
+  }
+
+  function toggleArchiveProject(state, id, nowMs) {
+    const p = state.projects.find((x) => x.id === id);
+    if (!p) return { ok: false, error: 'Project not found.' };
+    if (!p.archived && isFocusLocked(state) && (state.selectedProjectId === id || state.timer.sessionProjectId === id)) {
+      return { ok: false, error: 'Finish or reset the running focus session before archiving this project.' };
+    }
+    p.archived = !p.archived;
+    if (p.archived && state.selectedProjectId === id) {
+      state.selectedProjectId = NO_PROJECT_ID;
+    }
+    state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+    return { ok: true, archived: p.archived };
+  }
+
+  function deleteProject(state, id, nowMs) {
+    const p = state.projects.find((x) => x.id === id);
+    if (!p) return { ok: false, error: 'Project not found.' };
+    if (isFocusLocked(state) && (state.selectedProjectId === id || state.timer.sessionProjectId === id)) {
+      return { ok: false, error: 'Finish or reset the running focus session before deleting this project.' };
+    }
+    for (const s of state.sessions) {
+      if (s.projectId === id) s.projectId = NO_PROJECT_ID;
+    }
+    state.projects = state.projects.filter((x) => x.id !== id);
+    if (state.selectedProjectId === id) state.selectedProjectId = NO_PROJECT_ID;
+    state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+    return { ok: true };
+  }
+
+  function selectProject(state, id, nowMs) {
+    if (isFocusLocked(state)) return { ok: false, error: 'Project selection is locked while a focus session runs.' };
+    const valid = id === NO_PROJECT_ID || state.projects.some((p) => p.id === id);
+    if (!valid) return { ok: false, error: 'Project not found.' };
+    state.selectedProjectId = id;
+    state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+    return { ok: true };
+  }
+
+  function projectName(state, id) {
+    if (id === NO_PROJECT_ID) return 'No project';
+    const p = state.projects.find((x) => x.id === id);
+    return p ? p.name : 'No project';
+  }
+
+  function projectStartingMinutes(state, id) {
+    if (id === NO_PROJECT_ID) return 0;
+    const p = state.projects.find((x) => x.id === id);
+    return p ? Math.max(0, (p.startingHours || 0) * 60) : 0;
+  }
+
+  function projectTotalMinutes(state, id) {
+    const logged = state.sessions.filter((s) => s.projectId === id).reduce((sum, s) => sum + s.minutes, 0);
+    return logged + projectStartingMinutes(state, id);
+  }
+
+  /* ==================== Analytics & Stats ==================== */
+  function getWeekOrder(weekStart) {
+    if (weekStart === 'sunday') return [0, 1, 2, 3, 4, 5, 6];
+    if (weekStart === 'saturday') return [6, 0, 1, 2, 3, 4, 5];
+    return [1, 2, 3, 4, 5, 6, 0]; // monday
+  }
+
+  function getCurrentWeekKeys(nowMs, weekStart) {
+    const d = new Date(nowMs);
+    const startDay = weekStart === 'sunday' ? 0 : weekStart === 'saturday' ? 6 : 1;
+    const diff = (d.getDay() - startDay + 7) % 7;
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diff);
+    const keys = [];
+    for (let i = 0; i < 7; i += 1) {
+      const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      keys.push(toDateKey(cur));
+    }
+    return keys;
+  }
+
+  function computeStreak(sessions, nowMs) {
+    const daySet = new Set(sessions.filter((s) => s.minutes > 0).map((s) => s.dateKey));
+    if (daySet.size === 0) return 0;
+    const today = toDateKey(nowMs);
+    let cur = daySet.has(today) ? today : shiftDateKey(today, -1);
+    let count = 0;
+    while (daySet.has(cur)) {
+      count += 1;
+      cur = shiftDateKey(cur, -1);
+    }
+    return count;
+  }
+
+  function computeHomeMetrics(state, nowMs) {
+    const today = toDateKey(nowMs);
+    const weekStartKey = shiftDateKey(today, -6);
+    const pid = state.selectedProjectId;
+
+    const mySessions = state.sessions.filter((s) => s.projectId === pid);
+    const myToday = mySessions.filter((s) => s.dateKey === today);
+    const myTodayMinutes = myToday.reduce((sum, s) => sum + s.minutes, 0);
+    const myTodayCount = myToday.length;
+    const my7dMinutes = mySessions
+      .filter((s) => s.dateKey >= weekStartKey && s.dateKey <= today)
+      .reduce((sum, s) => sum + s.minutes, 0);
+
+    const allToday = state.sessions.filter((s) => s.dateKey === today);
+    const allTodayMinutes = allToday.reduce((sum, s) => sum + s.minutes, 0);
+    const allTodayCount = allToday.length;
+    const all7dMinutes = state.sessions
+      .filter((s) => s.dateKey >= weekStartKey && s.dateKey <= today)
+      .reduce((sum, s) => sum + s.minutes, 0);
+
+    const totalLoggedAll = state.sessions.reduce((sum, s) => sum + s.minutes, 0);
+    const xp = Math.floor(totalLoggedAll * XP_PER_MINUTE);
+    const goalMinutes = Math.max(1, state.settings.dailyGoalHours * 60);
+
+    return {
+      todayKey: today,
+      projectId: pid,
+      projectName: projectName(state, pid),
+      projectTotalMinutes: projectTotalMinutes(state, pid),
+      projectStartingMinutes: projectStartingMinutes(state, pid),
+      projectTodayMinutes: myTodayMinutes,
+      projectTodayCount: myTodayCount,
+      projectWeekAvgMinutes: my7dMinutes / 7,
+      allTodayMinutes,
+      allTodayCount,
+      allWeekAvgMinutes: all7dMinutes / 7,
+      streak: computeStreak(state.sessions, nowMs),
+      goalMinutes,
+      goalPct: Math.min(100, (allTodayMinutes / goalMinutes) * 100),
+      xp,
+      level: Math.floor(xp / XP_PER_LEVEL) + 1,
+      xpInLevel: xp % XP_PER_LEVEL,
+    };
+  }
+
+  function computeStats(state, nowMs) {
+    const today = toDateKey(nowMs);
+    const range = state.statsRange;
+    const scope = state.statsScope;
+    const scoped =
+      scope === 'all' ? state.sessions : state.sessions.filter((s) => s.projectId === state.selectedProjectId);
+
+    const earliestInScope = scoped.reduce((min, s) => (min === null || s.dateKey < min ? s.dateKey : min), null);
+    let startKey = today;
+    if (range === '7d') startKey = shiftDateKey(today, -6);
+    else if (range === '30d') startKey = shiftDateKey(today, -29);
+    else if (range === 'year') startKey = shiftDateKey(today, -364);
+    else startKey = earliestInScope || today;
+
+    const filtered = scoped.filter((s) => s.dateKey >= startKey && s.dateKey <= today);
+    const totalDays = Math.max(1, daysBetweenKeys(startKey, today) + 1);
+    const loggedMinutes = filtered.reduce((sum, s) => sum + s.minutes, 0);
+    const sessionCount = filtered.length;
+    const includeStarting = range === 'all';
+    const startingMinutes = includeStarting
+      ? scope === 'all'
+        ? state.projects.reduce((sum, p) => sum + Math.max(0, (p.startingHours || 0) * 60), 0)
+        : projectStartingMinutes(state, state.selectedProjectId)
+      : 0;
+
+    // Daily series + 30-day rolling average
+    const byDay = new Map();
+    for (const s of scoped) {
+      byDay.set(s.dateKey, (byDay.get(s.dateKey) || 0) + s.minutes);
+    }
+    const dailySeries = [];
+    for (let i = 0; i < totalDays; i += 1) {
+      const key = shiftDateKey(startKey, i);
+      const mins = byDay.get(key) || 0;
+      let rollingSum = 0;
+      for (let j = 0; j < 30; j += 1) {
+        rollingSum += byDay.get(shiftDateKey(key, -j)) || 0;
+      }
+      dailySeries.push({ dateKey: key, minutes: mins, rolling: rollingSum / 30 });
+    }
+
+    // Weekday averages ordered by settings.weekStart
+    const wdSum = new Array(7).fill(0);
+    const wdCount = new Array(7).fill(0);
+    for (const d of dailySeries) {
+      const wd = dateFromKey(d.dateKey).getDay();
+      wdSum[wd] += d.minutes;
+      wdCount[wd] += 1;
+    }
+    const weekdayAvgs = getWeekOrder(state.settings.weekStart).map((wdIdx) => ({
+      dayIndex: wdIdx,
+      name: WEEKDAY_NAMES[wdIdx],
+      short: WEEKDAY_SHORT[wdIdx],
+      avgMinutes: wdCount[wdIdx] > 0 ? wdSum[wdIdx] / wdCount[wdIdx] : 0,
+    }));
+
+    // Week strip (current calendar week ordered by settings.weekStart)
+    const weekKeys = getCurrentWeekKeys(nowMs, state.settings.weekStart);
+    const weekStrip = weekKeys.map((k) => {
+      const wd = dateFromKey(k).getDay();
+      return {
+        dateKey: k,
+        label: WEEKDAY_SHORT[wd],
+        minutes: byDay.get(k) || 0,
+        isToday: k === today,
+      };
+    });
+
+    // Hourly activity 00..23 (proportional split across clock hours crossed)
+    const hourSum = new Array(24).fill(0);
+    for (const s of filtered) {
+      let endMs = Number(s.endAt);
+      let startMs = endMs - Number(s.minutes) * 60000;
+      if (!Number.isFinite(endMs) || !Number.isFinite(startMs) || endMs <= startMs) continue;
+      while (startMs < endMs) {
+        const cur = new Date(startMs);
+        const h = cur.getHours();
+        const nextHour = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), h + 1, 0, 0, 0).getTime();
+        const segEnd = Math.min(endMs, nextHour);
+        hourSum[h] += (segEnd - startMs) / 60000;
+        startMs = segEnd;
+      }
+    }
+    const hourAvgs = hourSum.map((sum) => sum / totalDays);
+
+    // Projects table (starting hours included in All-time totals only)
+    const rangeAll = state.sessions.filter((s) => s.dateKey >= startKey && s.dateKey <= today);
+    const totals = new Map();
+    totals.set(NO_PROJECT_ID, 0);
+    for (const p of state.projects) totals.set(p.id, 0);
+    for (const s of rangeAll) {
+      totals.set(s.projectId, (totals.get(s.projectId) || 0) + s.minutes);
+    }
+    const projectRows = [];
+    for (const p of state.projects) {
+      const logged = totals.get(p.id) || 0;
+      const startM = includeStarting ? Math.max(0, (p.startingHours || 0) * 60) : 0;
+      const total = logged + startM;
+      if (!p.archived || total > 0) {
+        projectRows.push({
+          id: p.id,
+          name: p.name,
+          minutes: total,
+          startingMinutes: startM,
+          archived: p.archived,
+        });
+      }
+    }
+    const noneMins = totals.get(NO_PROJECT_ID) || 0;
+    if (noneMins > 0 || projectRows.length === 0) {
+      projectRows.push({
+        id: NO_PROJECT_ID,
+        name: 'No project',
+        minutes: noneMins,
+        startingMinutes: 0,
+        archived: false,
+      });
+    }
+    projectRows.sort((a, b) => b.minutes - a.minutes);
+    const tableSum = projectRows.reduce((sum, r) => sum + r.minutes, 0);
+
+    return {
+      startKey,
+      today,
+      earliestInScope,
+      totalDays,
+      sessionCount,
+      loggedMinutes,
+      startingMinutes,
+      totalWithStarting: loggedMinutes + startingMinutes,
+      dailyAvgMinutes: loggedMinutes / totalDays,
+      dailySeries,
+      weekdayAvgs,
+      weekStrip,
+      hourAvgs,
+      projectRows,
+      tableSum,
+    };
+  }
+
+  /* ==================== Storage & Export/Import ==================== */
+  function validateImportPayload(rawText) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(rawText || ''));
+    } catch (_) {
+      return { ok: false, error: 'File is not valid JSON.' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'JSON root must be an object.' };
+    }
+    if (!Array.isArray(parsed.projects) || !Array.isArray(parsed.sessions)) {
+      return { ok: false, error: 'Missing required "projects" or "sessions" arrays.' };
+    }
+    for (const p of parsed.projects) {
+      if (!p || typeof p.id !== 'string' || typeof p.name !== 'string' || !p.name.trim()) {
+        return { ok: false, error: 'Invalid project entry found.' };
+      }
+      if (p.startingHours !== undefined && (!Number.isFinite(Number(p.startingHours)) || Number(p.startingHours) < 0)) {
+        return { ok: false, error: 'Project startingHours must be a non-negative number.' };
+      }
+    }
+    for (const s of parsed.sessions) {
+      if (!s || typeof s !== 'object') return { ok: false, error: 'Invalid session entry found.' };
+      const mins = Number(s.minutes);
+      if (!Number.isFinite(mins) || mins <= 0 || mins > 720) {
+        return { ok: false, error: 'Session minutes must be between 0 and 720.' };
+      }
+      if (typeof s.dateKey !== 'string' || !/^\d{8}$/.test(s.dateKey)) {
+        return { ok: false, error: 'Session dateKey must be YYYYMMDD.' };
+      }
+    }
+    return { ok: true, state: sanitizeState(parsed) };
+  }
+
+  function exportPayload(state) {
+    return JSON.stringify(
+      {
+        app: 'grand-dial',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        settings: state.settings,
+        selectedProjectId: state.selectedProjectId,
+        projects: state.projects,
+        sessions: state.sessions,
+        statsRange: state.statsRange,
+        statsScope: state.statsScope,
+      },
+      null,
+      2
+    );
+  }
+
+  function loadFromStorage(storage, key, nowMs) {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return { state: defaultState(nowMs), warning: null };
+      const parsed = JSON.parse(raw);
+      return { state: sanitizeState(parsed, nowMs), warning: null };
+    } catch (_) {
+      try {
+        const raw = storage.getItem(key);
+        if (raw) storage.setItem(`${key}_corrupt_backup`, raw);
+      } catch (_ignore) {}
+      return {
+        state: defaultState(nowMs),
+        warning: 'Saved data was corrupted and backed up. Starting fresh.',
+      };
+    }
+  }
+
+  function saveToStorage(storage, key, state) {
+    try {
+      storage.setItem(key, JSON.stringify(state));
+      return { ok: true, warning: null };
+    } catch (_) {
+      return {
+        ok: false,
+        warning: 'Browser storage is full or unavailable. Export your data to avoid losing progress.',
+      };
+    }
+  }
+
+  /* Merge cross-tab state without ever duplicating sessions */
+  function mergeSessionLists(localSessions, incomingSessions) {
+    const map = new Map();
+    for (const s of localSessions) map.set(s.id, s);
+    for (const s of incomingSessions) {
+      if (!map.has(s.id)) map.set(s.id, s);
+    }
+    return Array.from(map.values()).sort((a, b) => a.endAt - b.endAt);
+  }
+
+  return {
+    DEFAULT_STORAGE_KEY,
+    NO_PROJECT_ID,
+    XP_PER_MINUTE,
+    XP_PER_LEVEL,
+    MAX_PROJECT_NAME_LEN,
+    pad2,
+    toDateKey,
+    dateFromKey,
+    shiftDateKey,
+    daysBetweenKeys,
+    formatHM,
+    formatHoursDec,
+    formatCountdown,
+    formatHourLabel,
+    formatClockTime,
+    defaultSettings,
+    sanitizeSettings,
+    getModeDurationMs,
+    defaultState,
+    sanitizeState,
+    isFocusLocked,
+    startTimer,
+    pauseTimer,
+    resetTimer,
+    skipTimer,
+    switchMode,
+    stopAlarm,
+    triggerTestAlarm,
+    updateSettings,
+    tickTimer,
+    addProject,
+    updateProject,
+    toggleArchiveProject,
+    deleteProject,
+    selectProject,
+    projectName,
+    projectStartingMinutes,
+    projectTotalMinutes,
+    getWeekOrder,
+    getCurrentWeekKeys,
+    computeStreak,
+    computeHomeMetrics,
+    computeStats,
+    validateImportPayload,
+    exportPayload,
+    loadFromStorage,
+    saveToStorage,
+    mergeSessionLists,
+  };
+});
