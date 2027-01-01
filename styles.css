@@ -964,6 +964,84 @@ button, select, input {
   letter-spacing: 0.03em;
 }
 
+/* Heatmap (pure theme variables, zero hardcoded colours) */
+.heatmap-scroll {
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.heatmap-scroll::-webkit-scrollbar { height: 6px; }
+.heatmap-scroll::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+.heatmap-svg {
+  display: block;
+  min-width: 620px;
+  width: 100%;
+  height: auto;
+}
+.hm-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.hm-sq {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.hm-0 { background: var(--track-bg); fill: var(--track-bg); }
+.hm-1 { background: var(--chart-bar); fill: var(--chart-bar); opacity: 0.28; }
+.hm-2 { background: var(--chart-bar); fill: var(--chart-bar); opacity: 0.52; }
+.hm-3 { background: var(--chart-bar); fill: var(--chart-bar); opacity: 0.78; }
+.hm-4 { background: var(--chart-bar); fill: var(--chart-bar); opacity: 1; }
+
+/* Achievements list */
+.award-item {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--item-hair);
+}
+.award-item.is-locked { opacity: 0.52; }
+.award-mark {
+  font-size: 16px;
+  line-height: 1.3;
+  color: var(--ivory-dim);
+  text-align: center;
+}
+.award-item.is-unlocked .award-mark { color: var(--gold); }
+.award-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ivory);
+}
+.award-item.is-unlocked .award-title { color: var(--gold-hi); }
+.award-desc {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ivory-muted);
+}
+
+/* Project search */
+.proj-search {
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.proj-item-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.crown-btn:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
 /* STATS SECTION (open layout, thin dividers, NO nested boxes) */
 .stats-section {
   padding-top: 26px;

@@ -116,6 +116,7 @@
               <div class="rank-row-right">
                 <span id="rank-7d-total" class="muted-text">0 min / 7d</span>
                 <button id="btn-ranks-help" class="text-btn" type="button">Ranks</button>
+                <button id="btn-open-achievements" class="text-btn" type="button">Awards</button>
               </div>
             </div>
             <span class="thin-track rank-track" role="progressbar" id="rank-progressbar" aria-label="Progress to next rank" aria-valuemin="0" aria-valuemax="175" aria-valuenow="0">
@@ -198,6 +199,18 @@
 
           <div class="stat-block">
             <div class="block-head">
+              <h3 class="eyebrow">Activity · Last 52 Weeks</h3>
+              <span class="legend">
+                <span class="muted-text">Less</span>
+                <span class="hm-legend" aria-hidden="true"><i class="hm-sq hm-0"></i><i class="hm-sq hm-1"></i><i class="hm-sq hm-2"></i><i class="hm-sq hm-3"></i><i class="hm-sq hm-4"></i></span>
+                <span class="muted-text">More</span>
+              </span>
+            </div>
+            <div id="heatmap-chart" class="heatmap-scroll"></div>
+          </div>
+
+          <div class="stat-block">
+            <div class="block-head">
               <h3 class="eyebrow">Average time by weekday</h3>
             </div>
             <div id="weekday-chart" class="weekday-list"></div>
@@ -228,8 +241,9 @@
           </div>
 
           <footer class="stats-footer">
-            <span class="muted-text">Local storage only · no cloud tracking</span>
+            <span class="muted-text">Local storage only · optional cloud backup</span>
             <div class="io-actions">
+              <button id="btn-export-csv" class="pill-btn" type="button">Export CSV</button>
               <button id="btn-export-json" class="pill-btn" type="button">Export JSON</button>
               <button id="btn-import-json" class="pill-btn" type="button">Import JSON</button>
               <input id="input-import-file" type="file" accept="application/json,.json" hidden />
@@ -250,6 +264,7 @@
         <input id="input-project-start" class="gd-input" type="number" min="0" step="0.1" placeholder="Start hrs" aria-label="Starting hours" />
         <button class="pill-btn pill-btn-gold" type="submit">Add</button>
       </form>
+      <input id="input-project-search" class="gd-input proj-search" type="search" placeholder="Search projects…" aria-label="Search projects" />
       <p id="projects-error" class="form-error" role="alert" hidden></p>
       <div id="projects-dialog-list" class="dialog-list"></div>
       <p class="dialog-note">Starting hours count in totals only — excluded from Today, averages, streak, XP, and charts. Deleting a project moves its logged time to &ldquo;No project&rdquo;.</p>
@@ -290,6 +305,13 @@
           <div class="setting-row">
             <span>Long Break interval</span>
             <input id="set-interval" class="gd-input gd-input-num" type="number" min="1" max="12" step="1" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <div>Strict Mode (no pause)</div>
+              <div class="muted-text">Disables Pause during focus sessions and warns before abandoning.</div>
+            </div>
+            <input id="set-strict-mode" class="gd-switch" type="checkbox" />
           </div>
         </div>
 
@@ -440,6 +462,16 @@
         <p id="ranks-dialog-status" class="ranks-dialog-status"></p>
       </div>
       <div id="ranks-ladder-list" class="dialog-list"></div>
+    </dialog>
+
+    <!-- ACHIEVEMENTS DIALOG -->
+    <dialog id="achievements-dialog" class="gd-dialog" aria-labelledby="achievements-dialog-title">
+      <div class="dialog-head">
+        <h2 id="achievements-dialog-title" class="dialog-title">Awards</h2>
+        <button id="btn-close-achievements" class="pill-btn" type="button">Done</button>
+      </div>
+      <p id="achievements-status" class="ranks-dialog-status"></p>
+      <div id="achievements-list" class="dialog-list"></div>
     </dialog>
 
     <!-- RANK CHANGE POPUP (PROMOTION / DEMOTION) -->

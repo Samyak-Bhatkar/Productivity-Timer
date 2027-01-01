@@ -220,7 +220,8 @@
       return;
     }
     if (state.timer.status === 'running') {
-      C.pauseTimer(state, Date.now());
+      const res = C.pauseTimer(state, Date.now());
+      if (res.blocked === 'strict') return;
     } else {
       if (state.timer.status === 'idle' && state.timer.mode === 'pomodoro') {
         activeQuote = pickRandomQuote(activeQuote);
@@ -240,9 +241,18 @@
     renderAll();
   }
 
+  function confirmStrictAbort() {
+    if (!(state.settings.strictMode && state.timer.mode === 'pomodoro' && state.timer.status === 'running')) {
+      return true;
+    }
+    return window.confirm('Strict Mode is on. Abandon this focus session? It will be logged as aborted.');
+  }
+
   function handleReset() {
     if (!guardRapidClick()) return;
-    C.resetTimer(state, Date.now());
+    if (!confirmStrictAbort()) return;
+    const res = C.resetTimer(state, Date.now());
+    if (res.aborted) checkNewAchievements(Date.now(), true);
     syncFocusSound();
     persist(true);
     renderAll();
@@ -250,7 +260,9 @@
 
   function handleSkip() {
     if (!guardRapidClick()) return;
-    C.skipTimer(state, Date.now());
+    if (!confirmStrictAbort()) return;
+    const res = C.skipTimer(state, Date.now());
+    if (res.aborted) checkNewAchievements(Date.now(), true);
     syncFocusSound();
     persist(true);
     renderAll();
@@ -258,7 +270,9 @@
 
   function handleSwitchMode(mode) {
     if (state.timer.mode === mode && state.timer.status === 'idle') return;
-    C.switchMode(state, mode, Date.now());
+    if (!confirmStrictAbort()) return;
+    const res = C.switchMode(state, mode, Date.now());
+    if (res.aborted) checkNewAchievements(Date.now(), true);
     syncFocusSound();
     persist(true);
     renderAll();
@@ -315,6 +329,7 @@
           showCelebrate(`Daily goal reached (${state.settings.dailyGoalHours}h) — well done.`);
         }
         checkRankChange(now, true);
+        checkNewAchievements(now, true);
       }
       renderAll();
     } else if (dayChanged) {
@@ -397,12 +412,16 @@
 
     const primary = $('btn-primary');
     if (primary) {
+      const strictLocked = Boolean(state.settings.strictMode && state.timer.mode === 'pomodoro' && state.timer.status === 'running' && !state.timer.ringing);
+      primary.disabled = strictLocked;
       primary.classList.toggle('is-ringing', state.timer.ringing);
       primary.textContent = state.timer.ringing
         ? 'STOP ALARM'
-        : state.timer.status === 'running'
-          ? 'PAUSE'
-          : 'START';
+        : strictLocked
+          ? 'LOCKED IN'
+          : state.timer.status === 'running'
+            ? 'PAUSE'
+            : 'START';
     }
 
     const ringHint = $('ringing-hint');
@@ -436,7 +455,7 @@
     if (sel) {
       sel.disabled = locked;
       sel.replaceChildren();
-      const visible = state.projects.filter((p) => !p.archived || p.id === state.selectedProjectId);
+      const visible = state.projects.filter((p) => (!p.archived && !p.completed) || p.id === state.selectedProjectId);
       for (const p of visible) {
         const opt = el('option', null, p.name);
         opt.value = p.id;
@@ -481,6 +500,11 @@
   }
 
   function renderRankUI(r) {
+    const awardsBtn = $('btn-open-achievements');
+    if (awardsBtn) {
+      const unlockedCount = C.computeAchievements(state, Date.now()).filter((a) => a.unlocked).length;
+      awardsBtn.textContent = `Awards (${unlockedCount})`;
+    }
     const row = $('rank-row');
     const banner = $('rank-banner');
     const hidden = Boolean(state.settings.casualMode);
@@ -605,6 +629,76 @@
     flushPendingRankPopup();
   }
 
+  function checkNewAchievements(now, allowToast) {
+    const list = C.computeAchievements(state, now);
+    const unlockedIds = list.filter((a) => a.unlocked).map((a) => a.id);
+    if (!Array.isArray(state.meta.seenAchievementIds)) {
+      state.meta.seenAchievementIds = unlockedIds;
+      persist(false);
+      return;
+    }
+    const seen = new Set(state.meta.seenAchievementIds);
+    const fresh = list.filter((a) => a.unlocked && !seen.has(a.id));
+    if (fresh.length === 0) return;
+    state.meta.seenAchievementIds = Array.from(new Set([...state.meta.seenAchievementIds, ...fresh.map((a) => a.id)]));
+    persist(true);
+    if (allowToast) {
+      showCelebrate(`Award unlocked: ${fresh[0].title}${fresh.length > 1 ? ` (+${fresh.length - 1} more)` : ''}`);
+    }
+  }
+
+  function renderAchievementsDialog() {
+    const now = Date.now();
+    const awards = C.computeAchievements(state, now);
+    const unlocked = awards.filter((a) => a.unlocked).length;
+    const comp = C.computeCompletionStats(state);
+    const status = $('achievements-status');
+    if (status) {
+      status.textContent = `${unlocked} of ${awards.length} unlocked · Focus discipline: ${comp.rate}% (${comp.aborted} aborted)`;
+    }
+    const list = $('achievements-list');
+    if (!list) return;
+    list.textContent = '';
+    for (const a of awards) {
+      const item = el('div', a.unlocked ? 'award-item is-unlocked' : 'award-item is-locked');
+      item.appendChild(el('span', 'award-mark', a.unlocked ? '✦' : '·'));
+      const body = el('div');
+      body.appendChild(el('div', 'award-title', a.secret && !a.unlocked ? 'Unknown achievement' : a.title));
+      body.appendChild(el('div', 'award-desc', a.secret && !a.unlocked ? 'Keep working to discover this one.' : a.desc));
+      item.appendChild(body);
+      list.appendChild(item);
+    }
+  }
+
+  function renderHeatmapSvg(hmDays) {
+    const cell = 10;
+    const gap = 3;
+    const step = cell + gap;
+    const cols = Math.ceil(hmDays.length / 7);
+    const W = cols * step;
+    const H = 7 * step;
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'heatmap-svg', role: 'img', 'aria-label': 'Activity heatmap for the last 52 weeks' });
+    hmDays.forEach((d, idx) => {
+      const col = Math.floor(idx / 7);
+      const row = idx % 7;
+      const m = d.minutes;
+      const lvl = m <= 0 ? 0 : m < 60 ? 1 : m < 120 ? 2 : m < 240 ? 3 : 4;
+      const rect = svgEl('rect', {
+        x: col * step,
+        y: row * step,
+        width: cell,
+        height: cell,
+        rx: 2,
+        class: `hm-${lvl}`,
+      });
+      const t = svgEl('title');
+      t.textContent = `${d.dateKey.slice(0, 4)}-${d.dateKey.slice(4, 6)}-${d.dateKey.slice(6, 8)}: ${C.formatHM(m)}`;
+      rect.appendChild(t);
+      svg.appendChild(rect);
+    });
+    return svg;
+  }
+
   function renderDailyChartSvg(dailySeries) {
     const W = 640;
     const H = 200;
@@ -707,6 +801,22 @@
       if (st.startingMinutes > 0) {
         sumEl.appendChild(document.createTextNode(` (Includes ${C.formatHM(st.startingMinutes)} starting hours in total only.)`));
       }
+      if (st.comparisonLabel) {
+        sumEl.appendChild(document.createTextNode(' '));
+        if (st.comparisonPct !== null) {
+          const dir = st.comparisonPct >= 0 ? 'more' : 'less';
+          sumEl.appendChild(document.createTextNode(`Compared to the preceding ${st.comparisonLabel}, you worked `));
+          sumEl.appendChild(el('strong', null, `${Math.abs(st.comparisonPct)}% ${dir}`));
+          sumEl.appendChild(document.createTextNode('.'));
+        } else if (st.loggedMinutes > 0) {
+          sumEl.appendChild(document.createTextNode(`First active ${st.comparisonLabel} period.`));
+        }
+      }
+      if (st.completion && (st.completion.completed > 0 || st.completion.aborted > 0)) {
+        sumEl.appendChild(document.createTextNode(' Focus discipline: '));
+        sumEl.appendChild(el('strong', null, `${st.completion.rate}%`));
+        sumEl.appendChild(document.createTextNode(` (${st.completion.aborted} aborted).`));
+      }
     }
 
     // Week strip (ordered by weekStart)
@@ -739,6 +849,10 @@
     // Daily chart
     const dc = $('daily-chart');
     dc.replaceChildren(renderDailyChartSvg(st.dailySeries));
+
+    // Activity heatmap
+    const hmc = $('heatmap-chart');
+    if (hmc) hmc.replaceChildren(renderHeatmapSvg(st.heatmapDays));
 
     // Weekday averages
     const wc = $('weekday-chart');
@@ -786,6 +900,7 @@
         renderAll();
       });
       const tdName = el('td', null, r.name);
+      if (r.completed) tdName.appendChild(el('span', 'row-tag', 'done'));
       if (r.archived) tdName.appendChild(el('span', 'row-tag', 'archived'));
       if (r.startingMinutes > 0) tdName.appendChild(el('span', 'row-tag', `+${C.formatHoursDec(r.startingMinutes)}h start`));
       tr.appendChild(tdName);
@@ -806,8 +921,16 @@
       return;
     }
 
-    for (const p of state.projects) {
-      const item = el('div', p.archived ? 'proj-item is-archived' : 'proj-item');
+    const searchEl = $('input-project-search');
+    const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    const filtered = q ? state.projects.filter((p) => p.name.toLowerCase().includes(q)) : state.projects;
+    if (filtered.length === 0) {
+      list.appendChild(el('p', 'dialog-note', `No projects matching "${q}".`));
+      return;
+    }
+
+    for (const p of filtered) {
+      const item = el('div', p.archived || p.completed ? 'proj-item is-archived' : 'proj-item');
       if (editingProjectId === p.id) {
         const er = el('div', 'proj-edit-row');
         const eName = el('input', 'gd-input');
@@ -848,7 +971,8 @@
         item.appendChild(er);
       } else {
         const info = el('div');
-        info.appendChild(el('div', 'proj-item-name', p.name + (p.archived ? ' (archived)' : '')));
+        const badge = p.completed ? ' (done)' : p.archived ? ' (archived)' : '';
+        info.appendChild(el('div', 'proj-item-name', p.name + badge));
         const tot = C.projectTotalMinutes(state, p.id);
         const meta = p.startingHours > 0 ? `${C.formatHM(tot)} total (${p.startingHours}h starting)` : `${C.formatHM(tot)} total`;
         info.appendChild(el('div', 'proj-item-meta', meta));
@@ -860,6 +984,20 @@
         bEdit.addEventListener('click', () => {
           errEl.hidden = true;
           editingProjectId = p.id;
+          renderProjectsDialog();
+        });
+        const bDone = el('button', 'pill-btn', p.completed ? 'Reopen' : 'Complete');
+        bDone.type = 'button';
+        bDone.addEventListener('click', () => {
+          const res = C.toggleCompleteProject(state, p.id, Date.now());
+          if (!res.ok) {
+            errEl.textContent = res.error;
+            errEl.hidden = false;
+            return;
+          }
+          errEl.hidden = true;
+          persist(true);
+          renderAll();
           renderProjectsDialog();
         });
         const bArch = el('button', 'pill-btn', p.archived ? 'Restore' : 'Archive');
@@ -892,6 +1030,7 @@
           renderProjectsDialog();
         });
         acts.appendChild(bEdit);
+        acts.appendChild(bDone);
         acts.appendChild(bArch);
         acts.appendChild(bDel);
         item.appendChild(acts);
@@ -924,6 +1063,7 @@
     $('set-week-start').value = s.weekStart;
     $('set-daily-goal').value = s.dailyGoalHours;
     $('set-casual-mode').checked = Boolean(s.casualMode);
+    $('set-strict-mode').checked = Boolean(s.strictMode);
     $('notif-permission-status').textContent = notificationStatusText();
     renderQuotesList();
   }
@@ -1089,6 +1229,30 @@
       openRanksModal();
     });
     $('btn-close-rank-change').addEventListener('click', () => $('rank-change-dialog').close());
+    $('set-strict-mode').addEventListener('change', (e) => applyPatch({ strictMode: e.target.checked }));
+    $('btn-open-achievements').addEventListener('click', () => {
+      renderAchievementsDialog();
+      const dlg = $('achievements-dialog');
+      if (dlg && !dlg.open) dlg.showModal();
+    });
+    $('btn-close-achievements').addEventListener('click', () => $('achievements-dialog').close());
+    const projSearch = $('input-project-search');
+    if (projSearch) projSearch.addEventListener('input', renderProjectsDialog);
+    const csvBtn = $('btn-export-csv');
+    if (csvBtn) {
+      csvBtn.addEventListener('click', () => {
+        const csv = C.exportCsv(state);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `grand-dial-${C.toDateKey(Date.now())}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    }
     $('set-notif-enabled').addEventListener('change', async (e) => {
       applyPatch({ notificationsEnabled: e.target.checked });
       if (e.target.checked && typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -1306,6 +1470,7 @@
   renderAll();
   runTick();
   checkRankChange(Date.now(), true);
+  checkNewAchievements(Date.now(), false);
   window.setInterval(runTick, 250);
 
   if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')) {

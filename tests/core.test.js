@@ -431,6 +431,70 @@ test('Ranking: starting hours excluded; casualMode and lastRank sanitized', () =
   assert.strictEqual(C.sanitizeState(raw, BASE_TIME).meta.lastRank, null);
 });
 
+test('Stats: period comparison percentage vs previous 7d / 30d', () => {
+  const s = C.defaultState(BASE_TIME);
+  s.statsRange = '7d';
+  s.statsScope = 'all';
+  // Previous 7 days (days -13..-7): 100 min total
+  const prevKey = C.shiftDateKey('20270101', -8);
+  s.sessions.push({ id: 'p1', projectId: C.NO_PROJECT_ID, endAt: C.dateFromKey(prevKey).getTime() + 3600000, dateKey: prevKey, minutes: 100 });
+  // Current 7 days: 125 min (+25%)
+  s.sessions.push({ id: 'c1', projectId: C.NO_PROJECT_ID, endAt: BASE_TIME, dateKey: '20270101', minutes: 125 });
+  const st = C.computeStats(s, BASE_TIME);
+  assert.strictEqual(st.prevMinutes, 100);
+  assert.strictEqual(st.comparisonPct, 25);
+  assert.strictEqual(st.comparisonLabel, '7 days');
+  assert(st.heatmapDays.length >= 358 && st.heatmapDays.length <= 364);
+});
+
+test('Strict Mode: blocks pause during focus and records aborts after 10s', () => {
+  const s = C.defaultState(BASE_TIME);
+  C.updateSettings(s, { strictMode: true }, BASE_TIME);
+  C.startTimer(s, BASE_TIME);
+  const blocked = C.pauseTimer(s, BASE_TIME + 5000);
+  assert.strictEqual(blocked.blocked, 'strict');
+  assert.strictEqual(s.timer.status, 'running');
+
+  // Reset before 10s does NOT increment abortedSessions
+  C.resetTimer(s, BASE_TIME + 5000);
+  assert.strictEqual(s.meta.abortedSessions, 0);
+
+  // Reset after 15s DOES increment abortedSessions
+  C.startTimer(s, BASE_TIME);
+  const r2 = C.resetTimer(s, BASE_TIME + 15000);
+  assert.strictEqual(r2.aborted, true);
+  assert.strictEqual(s.meta.abortedSessions, 1);
+  assert.strictEqual(C.computeCompletionStats(s).rate, 0);
+});
+
+test('Achievements: unlocks milestones, night owl, and opus interruptus', () => {
+  const s = C.defaultState(BASE_TIME);
+  s.meta.abortedSessions = 10;
+  // Finish session at 23:30 local
+  const night = new Date(2027, 0, 1, 23, 30, 0).getTime();
+  s.sessions.push({ id: 'n1', projectId: C.NO_PROJECT_ID, endAt: night, dateKey: '20270101', minutes: 240 });
+  const awards = new Map(C.computeAchievements(s, night).map((a) => [a.id, a.unlocked]));
+  assert.strictEqual(awards.get('first_step'), true);
+  assert.strictEqual(awards.get('day_4h'), true);
+  assert.strictEqual(awards.get('night_owl'), true);
+  assert.strictEqual(awards.get('opus_interruptus'), true);
+  assert.strictEqual(awards.get('day_8h'), false);
+});
+
+test('Projects: toggleCompleteProject and CSV export escaping', () => {
+  const s = C.defaultState(BASE_TIME);
+  const pid = C.addProject(s, 'Algo, "DP" & Graphs', 0, BASE_TIME).id;
+  s.sessions.push({ id: 's1', projectId: pid, endAt: BASE_TIME, dateKey: '20270101', minutes: 60 });
+  const done = C.toggleCompleteProject(s, pid, BASE_TIME);
+  assert.strictEqual(done.ok, true);
+  assert.strictEqual(done.completed, true);
+  assert.strictEqual(s.selectedProjectId, C.NO_PROJECT_ID);
+
+  const csv = C.exportCsv(s);
+  assert(csv.startsWith('session_id,date,end_time_iso,project,minutes\n'));
+  assert(csv.includes('"Algo, ""DP"" & Graphs"'));
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed, ${failed.length} failed.`);
 if (failed.length > 0) process.exit(1);

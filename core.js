@@ -158,6 +158,7 @@
       weekStart: 'monday',
       dailyGoalHours: 2,
       casualMode: false,
+      strictMode: false,
       quotes: DEFAULT_QUOTES.slice(),
     };
   }
@@ -198,6 +199,7 @@
       weekStart: VALID_WEEK_STARTS.includes(raw.weekStart) ? raw.weekStart : d.weekStart,
       dailyGoalHours: Math.round(clamp(raw.dailyGoalHours, 0.5, 16, d.dailyGoalHours) * 2) / 2,
       casualMode: Boolean(raw.casualMode),
+      strictMode: Boolean(raw.strictMode),
       quotes: sanitizeQuotes(raw.quotes),
     };
   }
@@ -237,6 +239,8 @@
         lastCelebratedGoalDate: null,
         lastCelebratedLevel: null,
         lastRank: null,
+        abortedSessions: 0,
+        seenAchievementIds: null,
         updatedAt: typeof nowMs === 'number' ? nowMs : Date.now(),
       },
     };
@@ -253,6 +257,7 @@
             id: p.id,
             name: p.name.trim().slice(0, MAX_PROJECT_NAME_LEN),
             archived: Boolean(p.archived),
+            completed: Boolean(p.completed),
             startingHours: Math.max(0, Number.isFinite(Number(p.startingHours)) ? Number(p.startingHours) : 0),
             createdAt: typeof p.createdAt === 'number' ? p.createdAt : base.meta.updatedAt,
           }))
@@ -319,6 +324,14 @@
           parsed.meta && typeof parsed.meta.lastRank === 'number' && Number.isFinite(parsed.meta.lastRank)
             ? Math.max(0, Math.min(RANKS.length - 1, Math.floor(parsed.meta.lastRank)))
             : null,
+        abortedSessions:
+          parsed.meta && typeof parsed.meta.abortedSessions === 'number' && Number.isFinite(parsed.meta.abortedSessions)
+            ? Math.max(0, Math.floor(parsed.meta.abortedSessions))
+            : 0,
+        seenAchievementIds:
+          parsed.meta && Array.isArray(parsed.meta.seenAchievementIds)
+            ? parsed.meta.seenAchievementIds.filter((x) => typeof x === 'string' && x.length <= 48)
+            : null,
         updatedAt: parsed.meta && typeof parsed.meta.updatedAt === 'number' ? parsed.meta.updatedAt : base.meta.updatedAt,
       },
     };
@@ -347,9 +360,26 @@
     return { state, changed: true };
   }
 
+  const ABORT_GRACE_MS = 10000;
+
+  function maybeRecordAbort(state, nowMs) {
+    const t = state.timer;
+    if (t.mode !== 'pomodoro' || (t.status !== 'running' && t.status !== 'paused')) return false;
+    const rem = t.status === 'running' && t.endAt !== null ? Math.max(0, t.endAt - nowMs) : t.remainingMs;
+    const elapsed = t.plannedMs - rem;
+    if (elapsed >= ABORT_GRACE_MS) {
+      state.meta.abortedSessions = (Number(state.meta.abortedSessions) || 0) + 1;
+      return true;
+    }
+    return false;
+  }
+
   function pauseTimer(state, nowMs) {
     const t = state.timer;
     if (t.status !== 'running') return { state, changed: false };
+    if (state.settings.strictMode && t.mode === 'pomodoro') {
+      return { state, changed: false, blocked: 'strict' };
+    }
     const rawRem = t.endAt !== null ? t.endAt - nowMs : t.remainingMs;
     // Guard against backward system clock jump
     const rem = rawRem > t.plannedMs + 2000 ? t.plannedMs : Math.max(0, rawRem);
@@ -361,6 +391,7 @@
   }
 
   function resetTimer(state, nowMs) {
+    const aborted = maybeRecordAbort(state, nowMs);
     const t = state.timer;
     const dur = getModeDurationMs(state.settings, t.mode);
     t.status = 'idle';
@@ -371,7 +402,7 @@
     t.sessionProjectId = null;
     t.reminderFired = false;
     state.meta.updatedAt = nowMs;
-    return { state, changed: true };
+    return { state, changed: true, aborted };
   }
 
   function computeNextMode(state, completedFocus) {
@@ -388,6 +419,7 @@
 
   function switchMode(state, nextMode, nowMs) {
     if (!VALID_MODES.includes(nextMode)) return { state, changed: false };
+    const aborted = nextMode !== state.timer.mode ? maybeRecordAbort(state, nowMs) : false;
     const t = state.timer;
     const dur = getModeDurationMs(state.settings, nextMode);
     t.mode = nextMode;
@@ -399,7 +431,7 @@
     t.sessionProjectId = null;
     t.reminderFired = false;
     state.meta.updatedAt = nowMs;
-    return { state, changed: true };
+    return { state, changed: true, aborted };
   }
 
   function skipTimer(state, nowMs) {
@@ -564,6 +596,7 @@
       id,
       name: clean,
       archived: false,
+      completed: false,
       startingHours: Math.round(startH * 100) / 100,
       createdAt: typeof nowMs === 'number' ? nowMs : Date.now(),
     });
@@ -598,6 +631,20 @@
     }
     state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
     return { ok: true, archived: p.archived };
+  }
+
+  function toggleCompleteProject(state, id, nowMs) {
+    const p = state.projects.find((x) => x.id === id);
+    if (!p) return { ok: false, error: 'Project not found.' };
+    if (!p.completed && isFocusLocked(state) && (state.selectedProjectId === id || state.timer.sessionProjectId === id)) {
+      return { ok: false, error: 'Finish or reset the running focus session before completing this project.' };
+    }
+    p.completed = !p.completed;
+    if (p.completed && state.selectedProjectId === id) {
+      state.selectedProjectId = NO_PROJECT_ID;
+    }
+    state.meta.updatedAt = typeof nowMs === 'number' ? nowMs : Date.now();
+    return { ok: true, completed: p.completed };
   }
 
   function deleteProject(state, id, nowMs) {
@@ -850,6 +897,34 @@
     }
     const hourAvgs = hourSum.map((sum) => sum / totalDays);
 
+    // Previous-period comparison (7d, 30d, year)
+    let prevMinutes = null;
+    let comparisonPct = null;
+    let comparisonLabel = null;
+    if (range === '7d' || range === '30d' || range === 'year') {
+      const prevStartKey = shiftDateKey(startKey, -totalDays);
+      const prevEndKey = shiftDateKey(startKey, -1);
+      prevMinutes = scoped
+        .filter((s) => s.dateKey >= prevStartKey && s.dateKey <= prevEndKey)
+        .reduce((sum, s) => sum + s.minutes, 0);
+      comparisonLabel = range === '7d' ? '7 days' : range === '30d' ? '30 days' : '365 days';
+      if (prevMinutes > 0) {
+        comparisonPct = Math.round(((loggedMinutes - prevMinutes) / prevMinutes) * 100);
+      }
+    }
+
+    // 52-week activity heatmap aligned to weekStart
+    const weekStartIdx = state.settings.weekStart === 'sunday' ? 0 : state.settings.weekStart === 'saturday' ? 6 : 1;
+    const todayDate = dateFromKey(today);
+    const offsetFromWeekStart = (todayDate.getDay() - weekStartIdx + 7) % 7;
+    const hmStartKey = shiftDateKey(today, -(51 * 7 + offsetFromWeekStart));
+    const hmDays = [];
+    let curHm = hmStartKey;
+    while (curHm <= today) {
+      hmDays.push({ dateKey: curHm, minutes: byDay.get(curHm) || 0 });
+      curHm = shiftDateKey(curHm, 1);
+    }
+
     // Projects table (starting hours included in All-time totals only)
     const rangeAll = state.sessions.filter((s) => s.dateKey >= startKey && s.dateKey <= today);
     const totals = new Map();
@@ -863,13 +938,14 @@
       const logged = totals.get(p.id) || 0;
       const startM = includeStarting ? Math.max(0, (p.startingHours || 0) * 60) : 0;
       const total = logged + startM;
-      if (!p.archived || total > 0) {
+      if ((!p.archived && !p.completed) || total > 0) {
         projectRows.push({
           id: p.id,
           name: p.name,
           minutes: total,
           startingMinutes: startM,
           archived: p.archived,
+          completed: Boolean(p.completed),
         });
       }
     }
@@ -881,6 +957,7 @@
         minutes: noneMins,
         startingMinutes: 0,
         archived: false,
+        completed: false,
       });
     }
     projectRows.sort((a, b) => b.minutes - a.minutes);
@@ -896,13 +973,111 @@
       startingMinutes,
       totalWithStarting: loggedMinutes + startingMinutes,
       dailyAvgMinutes: loggedMinutes / totalDays,
+      prevMinutes,
+      comparisonPct,
+      comparisonLabel,
       dailySeries,
+      heatmapDays: hmDays,
       weekdayAvgs,
       weekStrip,
       hourAvgs,
       projectRows,
       tableSum,
+      completion: computeCompletionStats(state),
     };
+  }
+
+  function computeCompletionStats(state) {
+    const completed = state.sessions.length;
+    const aborted = Math.max(0, Math.floor(Number(state.meta && state.meta.abortedSessions) || 0));
+    const total = completed + aborted;
+    return {
+      completed,
+      aborted,
+      rate: total > 0 ? Math.round((completed / total) * 100) : 100,
+    };
+  }
+
+  function computeBestStreak(sessions) {
+    const keys = Array.from(new Set(sessions.filter((s) => s.minutes > 0).map((s) => s.dateKey))).sort();
+    if (keys.length === 0) return 0;
+    let best = 1;
+    let run = 1;
+    for (let i = 1; i < keys.length; i += 1) {
+      if (daysBetweenKeys(keys[i - 1], keys[i]) === 1) {
+        run += 1;
+        if (run > best) best = run;
+      } else {
+        run = 1;
+      }
+    }
+    return best;
+  }
+
+  function computeAchievements(state, nowMs) {
+    const sessions = state.sessions;
+    const count = sessions.length;
+    const totalMins = sessions.reduce((s, x) => s + x.minutes, 0);
+    const byDay = new Map();
+    const byProj = new Map();
+    let hasNight = false;
+    let hasEarly = false;
+    for (const s of sessions) {
+      byDay.set(s.dateKey, (byDay.get(s.dateKey) || 0) + s.minutes);
+      byProj.set(s.projectId, (byProj.get(s.projectId) || 0) + s.minutes);
+      const h = new Date(s.endAt).getHours();
+      if (h >= 23 || h < 5) hasNight = true;
+      if (h >= 5 && h < 8) hasEarly = true;
+    }
+    const maxDayMins = byDay.size > 0 ? Math.max(...byDay.values()) : 0;
+    const maxProjMins = byProj.size > 0 ? Math.max(...byProj.values()) : 0;
+    const bestStreak = Math.max(computeStreak(sessions, nowMs), computeBestStreak(sessions));
+    const rank = computeRankInfo(sessions, nowMs).rank;
+    const aborted = Math.max(0, Math.floor(Number(state.meta && state.meta.abortedSessions) || 0));
+
+    return [
+      { id: 'first_step', title: 'Well, that was fun', desc: 'Complete your first focus session.', secret: false, unlocked: count >= 1 },
+      { id: 'ten_sessions', title: 'Getting the hang of it', desc: 'Complete 10 focus sessions.', secret: false, unlocked: count >= 10 },
+      { id: 'fifty_sessions', title: 'Regular fixture', desc: 'Complete 50 focus sessions.', secret: false, unlocked: count >= 50 },
+      { id: 'hundred_sessions', title: 'Centurion', desc: 'Complete 100 focus sessions.', secret: false, unlocked: count >= 100 },
+      { id: 'day_4h', title: 'One foot off the couch', desc: 'Focus for 4+ hours in a single day.', secret: false, unlocked: maxDayMins >= 240 },
+      { id: 'day_8h', title: 'Now do it again tomorrow', desc: 'Focus for 8+ hours in a single day.', secret: false, unlocked: maxDayMins >= 480 },
+      { id: 'streak_3', title: 'Three in a row', desc: 'Reach a 3-day focus streak.', secret: false, unlocked: bestStreak >= 3 },
+      { id: 'streak_7', title: 'Full orbit', desc: 'Reach a 7-day focus streak.', secret: false, unlocked: bestStreak >= 7 },
+      { id: 'streak_30', title: 'Unbreakable habit', desc: 'Reach a 30-day focus streak.', secret: false, unlocked: bestStreak >= 30 },
+      { id: 'hours_10', title: 'Double digits', desc: 'Log 10 total focus hours.', secret: false, unlocked: totalMins >= 600 },
+      { id: 'hours_100', title: 'Triple digits', desc: 'Log 100 total focus hours.', secret: false, unlocked: totalMins >= 6000 },
+      { id: 'project_25', title: 'Deep specialist', desc: 'Log 25+ hours on one project.', secret: false, unlocked: maxProjMins >= 1500 },
+      { id: 'rank_5', title: 'Beyond slacking', desc: 'Reach DEAD-EYED DRONE (Rank 5).', secret: false, unlocked: rank >= 5 },
+      { id: 'rank_12', title: 'Valuable asset', desc: 'Reach VALUABLE ASSET (Rank 12).', secret: false, unlocked: rank >= 12 },
+      { id: 'night_owl', title: 'Night owl', desc: 'Finish a focus session between 11 PM and 5 AM.', secret: true, unlocked: hasNight },
+      { id: 'early_bird', title: 'Early riser', desc: 'Finish a focus session between 5 AM and 8 AM.', secret: true, unlocked: hasEarly },
+      { id: 'opus_interruptus', title: 'Opus interruptus', desc: 'Abandon 10+ focus sessions.', secret: true, unlocked: aborted >= 10 },
+    ];
+  }
+
+  function csvCell(val) {
+    const s = String(val === undefined || val === null ? '' : val);
+    if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
+  function exportCsv(state) {
+    const lines = ['session_id,date,end_time_iso,project,minutes'];
+    for (const s of state.sessions) {
+      const dateStr = `${s.dateKey.slice(0, 4)}-${s.dateKey.slice(4, 6)}-${s.dateKey.slice(6, 8)}`;
+      const iso = Number.isFinite(Number(s.endAt)) ? new Date(Number(s.endAt)).toISOString() : '';
+      lines.push(
+        [
+          csvCell(s.id),
+          csvCell(dateStr),
+          csvCell(iso),
+          csvCell(projectName(state, s.projectId)),
+          csvCell(s.minutes),
+        ].join(',')
+      );
+    }
+    return lines.join('\n');
   }
 
   /* ==================== Storage & Export/Import ==================== */
@@ -1035,6 +1210,7 @@
     addProject,
     updateProject,
     toggleArchiveProject,
+    toggleCompleteProject,
     deleteProject,
     selectProject,
     projectName,
@@ -1044,10 +1220,13 @@
     getCurrentWeekKeys,
     computeStreak,
     computeRankInfo,
+    computeCompletionStats,
+    computeAchievements,
     computeHomeMetrics,
     computeStats,
     validateImportPayload,
     exportPayload,
+    exportCsv,
     loadFromStorage,
     saveToStorage,
     mergeSessionLists,
