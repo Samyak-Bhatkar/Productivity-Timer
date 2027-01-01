@@ -107,6 +107,7 @@ export default async function handler(req, res) {
       delaySec + 3600
     );
 
+    console.log('[push-schedule] scheduled', { sessionId, mode, delaySec, messageId });
     return sendJson(res, 200, { ok: true, scheduled: true, messageId, endAt });
   } catch (err) {
     const status = err && err.statusCode ? err.statusCode : 500;

@@ -74,12 +74,19 @@ export default async function handler(req, res) {
   try {
     const active = await redisGetJson(activeKey(uid));
     if (!isPushActiveMatch(active, payload)) {
+      console.log('[push-deliver] skipped', {
+        reason: 'cancelled_or_stale',
+        sessionId: payload.sessionId || null,
+        hasActive: Boolean(active),
+        activeSessionId: active ? active.sessionId : null,
+      });
       return sendJson(res, 200, { ok: true, delivered: false, reason: 'cancelled_or_stale' });
     }
 
     const subscription = await redisGetJson(subKey(uid));
     if (!subscription || !subscription.endpoint) {
       await redisDel(activeKey(uid));
+      console.log('[push-deliver] skipped', { reason: 'no_subscription', sessionId: payload.sessionId || null });
       return sendJson(res, 200, { ok: true, delivered: false, reason: 'no_subscription' });
     }
 
@@ -102,13 +109,19 @@ export default async function handler(req, res) {
       body: notifBody,
     });
 
+    let sendResult;
     try {
-      await webpush.sendNotification(subscription, pushPayload, {
+      sendResult = await webpush.sendNotification(subscription, pushPayload, {
         TTL: 180,
         urgency: 'high',
       });
     } catch (pushErr) {
       const code = pushErr && pushErr.statusCode;
+      console.error('[push-deliver] webpush error', {
+        statusCode: code || null,
+        sessionId: payload.sessionId || null,
+        message: pushErr && pushErr.message ? pushErr.message : 'unknown',
+      });
       if (code === 404 || code === 410) {
         await redisDel(subKey(uid));
       } else {
@@ -119,6 +132,11 @@ export default async function handler(req, res) {
     }
 
     await redisDel(activeKey(uid));
+    console.log('[push-deliver] sent', {
+      statusCode: sendResult && sendResult.statusCode ? sendResult.statusCode : null,
+      sessionId: payload.sessionId || null,
+      mode: payload.mode || null,
+    });
     return sendJson(res, 200, { ok: true, delivered: true });
   } catch (err) {
     return sendJson(res, 500, { ok: false, error: err && err.message ? err.message : 'Delivery error' });

@@ -40,6 +40,10 @@ export default async function handler(req, res) {
       }
     }
 
+    console.log('[push-cancel] cancelled', {
+      hadActive: Boolean(active),
+      sessionId: active ? active.sessionId : null,
+    });
     return sendJson(res, 200, { ok: true, cancelled: Boolean(active) });
   } catch (err) {
     const status = err && err.statusCode ? err.statusCode : 500;
