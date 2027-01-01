@@ -107,6 +107,13 @@
     return `${prefix}_${t}_${r}`;
   }
 
+  const DEFAULT_QUOTES = [
+    'Time once gone is gone forever.',
+    "You don't need motivation.",
+    "Don't move from the desk until the work is done.",
+    'Just begin. Messy is fine.',
+  ];
+
   function defaultSettings() {
     return {
       pomodoroMinutes: 60,
@@ -128,7 +135,20 @@
       reminderMinutes: 0,
       weekStart: 'monday',
       dailyGoalHours: 2,
+      quotes: DEFAULT_QUOTES.slice(),
     };
+  }
+
+  function sanitizeQuotes(raw) {
+    if (!Array.isArray(raw)) return DEFAULT_QUOTES.slice();
+    const out = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim().slice(0, 160);
+      if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+      if (out.length >= 100) break;
+    }
+    return out;
   }
 
   function sanitizeSettings(raw) {
@@ -154,6 +174,7 @@
       reminderMinutes: Math.round(clamp(raw.reminderMinutes, 0, 60, d.reminderMinutes)),
       weekStart: VALID_WEEK_STARTS.includes(raw.weekStart) ? raw.weekStart : d.weekStart,
       dailyGoalHours: Math.round(clamp(raw.dailyGoalHours, 0.5, 16, d.dailyGoalHours) * 2) / 2,
+      quotes: sanitizeQuotes(raw.quotes),
     };
   }
 

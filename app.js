@@ -40,6 +40,16 @@
   let lastActionMs = 0;
   let lastDayKey = C.toDateKey(Date.now());
   let lastRunningKey = null;
+  let activeQuote = null;
+
+  function pickRandomQuote(exclude) {
+    const list = Array.isArray(state.settings.quotes) ? state.settings.quotes.filter(Boolean) : [];
+    if (list.length === 0) return 'Just begin. Messy is fine.';
+    if (list.length === 1) return list[0];
+    const pool = exclude ? list.filter((q) => q !== exclude) : list;
+    const src = pool.length > 0 ? pool : list;
+    return src[Math.floor(Math.random() * src.length)];
+  }
 
   const loaded = C.loadFromStorage(window.localStorage, STORAGE_KEY, Date.now());
   let state = loaded.state;
@@ -211,6 +221,9 @@
     if (state.timer.status === 'running') {
       C.pauseTimer(state, Date.now());
     } else {
+      if (state.timer.status === 'idle' && state.timer.mode === 'pomodoro') {
+        activeQuote = pickRandomQuote(activeQuote);
+      }
       C.startTimer(state, Date.now());
     }
     syncFocusSound();
@@ -396,12 +409,15 @@
 
     const motto = $('session-motto');
     if (motto) {
+      if (!activeQuote) activeQuote = pickRandomQuote(null);
       motto.textContent =
         state.timer.mode === 'pomodoro'
-          ? 'Just begin. Messy is fine.'
+          ? activeQuote
           : state.timer.mode === 'shortBreak'
             ? 'Step away. Rest your eyes.'
             : 'Deep breath. Long rest.';
+      motto.title = state.timer.mode === 'pomodoro' ? 'Click for another quote' : '';
+      motto.style.cursor = state.timer.mode === 'pomodoro' ? 'pointer' : '';
     }
 
     renderDialTimeOnly();
@@ -777,6 +793,36 @@
     $('set-week-start').value = s.weekStart;
     $('set-daily-goal').value = s.dailyGoalHours;
     $('notif-permission-status').textContent = notificationStatusText();
+    renderQuotesList();
+  }
+
+  function renderQuotesList() {
+    const listEl = $('settings-quotes-list');
+    if (!listEl) return;
+    listEl.textContent = '';
+    const quotes = Array.isArray(state.settings.quotes) ? state.settings.quotes : [];
+    if (quotes.length === 0) {
+      listEl.appendChild(el('p', 'dialog-note', 'No custom quotes yet — using the default reminder.'));
+      return;
+    }
+    quotes.forEach((q, idx) => {
+      const row = el('div', 'proj-item');
+      const name = el('div', 'proj-item-name', q);
+      name.style.whiteSpace = 'normal';
+      const rm = el('button', 'text-btn', 'Remove');
+      rm.type = 'button';
+      rm.addEventListener('click', () => {
+        const next = quotes.filter((_, i) => i !== idx);
+        C.updateSettings(state, { quotes: next }, Date.now());
+        if (activeQuote === q) activeQuote = pickRandomQuote(null);
+        persist(true);
+        renderQuotesList();
+        renderDial();
+      });
+      row.appendChild(name);
+      row.appendChild(rm);
+      listEl.appendChild(row);
+    });
   }
 
   function renderAll() {
@@ -895,6 +941,41 @@
       }
       $('notif-permission-status').textContent = notificationStatusText();
     });
+
+    const mottoEl = $('session-motto');
+    if (mottoEl) {
+      mottoEl.addEventListener('click', () => {
+        if (state.timer.mode !== 'pomodoro') return;
+        activeQuote = pickRandomQuote(activeQuote);
+        renderDial();
+      });
+    }
+
+    const addQuoteBtn = $('btn-add-quote');
+    const addQuoteInput = $('input-quote-text');
+    const submitQuote = () => {
+      if (!addQuoteInput) return;
+      const text = addQuoteInput.value.trim();
+      if (!text) return;
+      const curr = Array.isArray(state.settings.quotes) ? state.settings.quotes : [];
+      if (!curr.includes(text)) {
+        C.updateSettings(state, { quotes: [...curr, text] }, Date.now());
+        activeQuote = text;
+        persist(true);
+        renderQuotesList();
+        renderDial();
+      }
+      addQuoteInput.value = '';
+    };
+    if (addQuoteBtn) addQuoteBtn.addEventListener('click', submitQuote);
+    if (addQuoteInput) {
+      addQuoteInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitQuote();
+        }
+      });
+    }
 
     $('btn-test-alarm').addEventListener('click', async () => {
       await audio.unlock();
