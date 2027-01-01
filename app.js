@@ -117,26 +117,36 @@
     return 'Not yet requested';
   }
 
+  function showSystemNotification(title, options, onFallbackClick) {
+    if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+      return navigator.serviceWorker.ready
+        .then((reg) => reg.showNotification(title, options))
+        .catch(() => {
+          try {
+            const n = new Notification(title, options);
+            if (onFallbackClick) n.onclick = onFallbackClick;
+          } catch (_) {}
+        });
+    }
+    try {
+      const n = new Notification(title, options);
+      if (onFallbackClick) n.onclick = onFallbackClick;
+    } catch (_) {}
+    return Promise.resolve();
+  }
+
   function sendNotification(title, body, persistent) {
     if (!state.settings.notificationsEnabled) return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    try {
-      const n = new Notification(title, {
-        body,
-        requireInteraction: Boolean(persistent),
-        tag: persistent ? 'grand-dial-alarm' : 'grand-dial-reminder',
-      });
-      if (persistent) {
-        if (activeAlarmNotif) {
-          try { activeAlarmNotif.close(); } catch (_) {}
-        }
-        activeAlarmNotif = n;
-        n.onclick = () => {
-          try { window.focus(); } catch (_) {}
-          handleStopAlarm();
-        };
-      }
-    } catch (_) {}
+    const opts = {
+      body,
+      requireInteraction: Boolean(persistent),
+      tag: persistent ? 'grand-dial-alarm' : 'grand-dial-reminder',
+    };
+    showSystemNotification(title, opts, () => {
+      try { window.focus(); } catch (_) {}
+      if (persistent) handleStopAlarm();
+    });
   }
 
   function beginAlarmEffects(finishedMode, reason) {
@@ -1356,10 +1366,18 @@
         return;
       }
       try {
-        new Notification('Grand Dial', {
-          body: 'Notifications are working!',
-          tag: 'grand-dial-test',
-        });
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification('Grand Dial', {
+            body: 'Notifications are working!',
+            tag: 'grand-dial-test',
+          });
+        } else {
+          new Notification('Grand Dial', {
+            body: 'Notifications are working!',
+            tag: 'grand-dial-test',
+          });
+        }
         if (statusEl) statusEl.textContent = 'Test notification sent';
       } catch (err) {
         if (statusEl) statusEl.textContent = `Could not show notification: ${err && err.message ? err.message : 'blocked'}`;

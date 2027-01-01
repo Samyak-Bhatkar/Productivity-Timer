@@ -1,5 +1,5 @@
 /* Grand Dial — minimal offline-first service worker for the app shell + Web Push alerts. */
-const CACHE_NAME = 'grand-dial-shell-v12';
+const CACHE_NAME = 'grand-dial-shell-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -56,14 +56,15 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      const visibleClients = clients.filter((c) => c.visibilityState === 'visible');
-      if (visibleClients.length > 0) {
-        for (const client of visibleClients) {
+      // Require both visible AND focused so a locked Android screen never suppresses the notification
+      const activeClients = clients.filter((c) => c.visibilityState === 'visible' && c.focused);
+      if (activeClients.length > 0) {
+        for (const client of activeClients) {
           client.postMessage({ type: 'gd-push-ring', ...payload });
         }
         return undefined;
       }
-      return self.registration.showNotification(title, {
+      const opts = {
         body,
         icon: './icon.svg',
         badge: './icon.svg',
@@ -72,7 +73,15 @@ self.addEventListener('push', (event) => {
         requireInteraction: true,
         vibrate: [250, 120, 250, 120, 400],
         data: payload,
-      });
+      };
+      return self.registration.showNotification(title, opts).catch(() =>
+        self.registration.showNotification(title, {
+          body,
+          tag: 'grand-dial-alarm',
+          renotify: true,
+          data: payload,
+        })
+      );
     })
   );
 });
