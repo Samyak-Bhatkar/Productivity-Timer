@@ -41,6 +41,7 @@
   let lastDayKey = C.toDateKey(Date.now());
   let lastRunningKey = null;
   let activeQuote = null;
+  let lastNotifQuote = null;
   let pendingRankChange = null;
   let idleSinceMs = Date.now();
   let lastIdleNudgeAt = 0;
@@ -136,6 +137,13 @@
     return Promise.resolve();
   }
 
+  function withRandomQuote(body) {
+    const q = pickRandomQuote(lastNotifQuote);
+    if (!q) return body;
+    lastNotifQuote = q;
+    return `${body}\n~ ${q}`;
+  }
+
   function sendNotification(title, body, persistent) {
     if (!state.settings.notificationsEnabled) return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
@@ -174,7 +182,7 @@
       },
     });
     audioBlocked = state.settings.alarmVolume > 0 && audio.isBlocked();
-    sendNotification('Grand Dial', label, true);
+    sendNotification('Grand Dial', withRandomQuote(label), true);
 
     if (flashTimer) clearInterval(flashTimer);
     flashPhase = true;
@@ -374,7 +382,7 @@
             idleNudgeCount === 1
               ? 'Still idle — start a focus session or take a break.'
               : `Still idle (${idleNudgeCount}×) — start a focus session or take a break.`;
-          sendNotification('Grand Dial', label, false);
+          sendNotification('Grand Dial', withRandomQuote(label), false);
         }
       }
     } else {
