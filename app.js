@@ -362,6 +362,7 @@
         const ref = lastIdleNudgeAt || idleSinceMs;
         if (now - ref >= idleMins * 60000) {
           lastIdleNudgeAt = now;
+          audio.playSingleAlarm(state.settings.alarmSound, state.settings.alarmVolume);
           sendNotification('Grand Dial', 'Still idle — start a focus session or take a break.', false);
         }
       }
