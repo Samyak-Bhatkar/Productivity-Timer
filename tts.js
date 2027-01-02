@@ -14,7 +14,7 @@
 
   const API_KEY_STORAGE = 'grand_dial_gemini_tts_key';
   const TTS_ENDPOINT =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent';
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent';
   const DB_NAME = 'grand_dial_tts_cache';
   const STORE_NAME = 'clips';
   const API_TIMEOUT_MS = 6000;

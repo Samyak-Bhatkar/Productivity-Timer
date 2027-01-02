@@ -18,12 +18,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(APP_DIR, 'audio', 'quotes');
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
+const MODEL = (process.env.TTS_MODEL || 'gemini-3.8-flash-lite-tts').trim();
 const TTS_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent';
+  `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
-// Free-tier-friendly pacing (~9 requests/min)
-const DELAY_BETWEEN_MS = 6500;
-const RATE_LIMIT_BACKOFF_MS = 25000;
+// Free-tier-friendly pacing
+const DELAY_BETWEEN_MS = 10000;
+const RATE_LIMIT_BACKOFF_MS = 30000;
 
 const VOICES = [
   'Sulafat',
@@ -90,7 +91,10 @@ async function generateClip(apiKey, voiceName, text, attempt = 1) {
   });
 
   if (res.status === 429 && attempt <= 3) {
-    console.warn(`  [429] rate limit hit — waiting ${RATE_LIMIT_BACKOFF_MS / 1000}s (attempt ${attempt}/3)...`);
+    const errText = await res.text().catch(() => '');
+    const hint = errText.replace(/\s+/g, ' ').slice(0, 180);
+    console.warn(`\n  [429] ${hint}`);
+    console.warn(`  waiting ${RATE_LIMIT_BACKOFF_MS / 1000}s (attempt ${attempt}/3)...`);
     await sleep(RATE_LIMIT_BACKOFF_MS);
     return generateClip(apiKey, voiceName, text, attempt + 1);
   }
@@ -139,6 +143,7 @@ async function main() {
   let done = 0;
   let generated = 0;
 
+  console.log(`Model: ${MODEL}`);
   console.log(`Generating up to ${total} clips (${VOICES.length} voices × ${quotes.length} quotes)...`);
 
   for (const voiceName of VOICES) {

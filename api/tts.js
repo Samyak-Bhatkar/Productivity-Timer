@@ -1,7 +1,8 @@
 import { readJsonBody, requireOwner, sendJson } from './_lib/shared.js';
 
+const TTS_MODEL = (process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts').trim();
 const TTS_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent';
+  `https://generativelanguage.googleapis.com/v1beta/models/${TTS_MODEL}:generateContent`;
 const VALID_VOICES = new Set([
   'Sulafat',
   'Puck',
