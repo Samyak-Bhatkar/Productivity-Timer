@@ -22,9 +22,11 @@ const MODEL = (process.env.TTS_MODEL || 'gemini-3.8-flash-lite-tts').trim();
 const TTS_ENDPOINT =
   `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
-// Free-tier-friendly pacing
+// Free-tier-friendly pacing + exponential backoff on 429
 const DELAY_BETWEEN_MS = 10000;
-const RATE_LIMIT_BACKOFF_MS = 30000;
+const BASE_BACKOFF_MS = 30000;
+const MAX_BACKOFF_MS = 300000; // 5 min cap
+const MAX_429_ATTEMPTS = 6;
 
 const VOICES = [
   'Sulafat',
@@ -90,12 +92,23 @@ async function generateClip(apiKey, voiceName, text, attempt = 1) {
     }),
   });
 
-  if (res.status === 429 && attempt <= 3) {
+  if (res.status === 429 && attempt <= MAX_429_ATTEMPTS) {
     const errText = await res.text().catch(() => '');
-    const hint = errText.replace(/\s+/g, ' ').slice(0, 180);
+    const hint = errText.replace(/\s+/g, ' ').slice(0, 500);
+    // Respect Retry-After header or Google retryDelay when present; otherwise exponential backoff
+    let waitMs = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, attempt - 1));
+    const retryAfterHdr = Number(res.headers.get('retry-after'));
+    const retryDelayMatch = errText.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+    if (Number.isFinite(retryAfterHdr) && retryAfterHdr > 0) {
+      waitMs = Math.min(MAX_BACKOFF_MS, Math.ceil(retryAfterHdr * 1000));
+    } else if (retryDelayMatch) {
+      waitMs = Math.min(MAX_BACKOFF_MS, Math.ceil(Number(retryDelayMatch[1]) * 1000) + 1000);
+    }
+    const jitterMs = Math.floor(Math.random() * 2000);
+    const totalMs = waitMs + jitterMs;
     console.warn(`\n  [429] ${hint}`);
-    console.warn(`  waiting ${RATE_LIMIT_BACKOFF_MS / 1000}s (attempt ${attempt}/3)...`);
-    await sleep(RATE_LIMIT_BACKOFF_MS);
+    console.warn(`  exponential backoff: waiting ${Math.round(totalMs / 1000)}s (attempt ${attempt}/${MAX_429_ATTEMPTS})...`);
+    await sleep(totalMs);
     return generateClip(apiKey, voiceName, text, attempt + 1);
   }
 
