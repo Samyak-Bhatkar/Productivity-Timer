@@ -210,6 +210,45 @@
     let delayTimer = null;
     let rateLimitedUntil = 0;
     let precacheRunId = 0;
+    let manifestPromise = null;
+
+    const loadManifest =
+      deps.loadManifest ||
+      (() => {
+        if (!fetchFn) return Promise.resolve({});
+        if (!manifestPromise) {
+          manifestPromise = fetchFn('./audio/quotes/manifest.json')
+            .then((res) => (res && res.ok ? res.json() : {}))
+            .then((json) => (json && typeof json === 'object' ? json : {}))
+            .catch(() => ({}));
+        }
+        return manifestPromise;
+      });
+
+    const playUrl =
+      deps.playUrl ||
+      ((url, volume) =>
+        new Promise((resolve, reject) => {
+          if (typeof Audio === 'undefined') return reject(new Error('Audio unavailable'));
+          const el = new Audio(url);
+          el.volume = Math.max(0, Math.min(1, volume));
+          currentAudio = el;
+          const cleanup = () => {
+            if (currentAudio === el) currentAudio = null;
+          };
+          el.onended = () => {
+            cleanup();
+            resolve();
+          };
+          el.onerror = () => {
+            cleanup();
+            reject(new Error('Bundled audio playback failed'));
+          };
+          el.play().catch((err) => {
+            cleanup();
+            reject(err);
+          });
+        }));
 
     function getApiKey() {
       try {
@@ -382,9 +421,26 @@
       const preset = getPreset(presetId);
       const apiKey = getApiKey();
 
-      if (!preset.voiceName || (!apiKey && !hasServerProxy())) {
+      if (!preset.voiceName) {
         if (typeof deviceSpeakFn === 'function') deviceSpeakFn(cleanQuote);
-        return { source: 'device', cleanQuote, fallbackReason: preset.voiceName ? 'no_key' : null };
+        return { source: 'device', cleanQuote, fallbackReason: null };
+      }
+
+      // 1. Check pre-generated bundled static audio first (0ms offline, zero quota)
+      try {
+        const manifest = await loadManifest();
+        const bundledUrl = manifest && manifest[`${preset.voiceName}|${cleanQuote}`];
+        if (bundledUrl) {
+          await playUrl(bundledUrl, volume);
+          return { source: 'bundled', cleanQuote };
+        }
+      } catch (_) {
+        // Fall through silently to IndexedDB cache / API / device voice
+      }
+
+      if (!apiKey && !hasServerProxy()) {
+        if (typeof deviceSpeakFn === 'function') deviceSpeakFn(cleanQuote);
+        return { source: 'device', cleanQuote, fallbackReason: 'no_key' };
       }
 
       const key = makeCacheKey(preset.id, cleanQuote);

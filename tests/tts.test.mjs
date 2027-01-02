@@ -61,6 +61,7 @@ await test('TTS: fallback order cached -> API -> device voice', async () => {
   const ctrl = TTS.createController({
     storage,
     cache,
+    loadManifest: async () => ({}),
     fetch: async () => {
       fetchCalls += 1;
       return {
@@ -109,6 +110,7 @@ await test('TTS: stops on 429 and falls back silently to device voice', async ()
   const ctrl = TTS.createController({
     storage,
     cache,
+    loadManifest: async () => ({}),
     fetch: async () => {
       fetchCalls += 1;
       return { ok: false, status: 429 };
@@ -141,7 +143,7 @@ await test('TTS: no key or timeout falls back to device voice silently', async (
   let deviceSpoken = [];
 
   // No key
-  const ctrlNoKey = TTS.createController({ storage, cache, fetch: async () => { throw new Error('should not fetch'); } });
+  const ctrlNoKey = TTS.createController({ storage, cache, loadManifest: async () => ({}), fetch: async () => { throw new Error('should not fetch'); } });
   const rNoKey = await ctrlNoKey.speakNow({
     quote: 'Just begin.',
     presetId: 'strict',
@@ -156,6 +158,7 @@ await test('TTS: no key or timeout falls back to device voice silently', async (
     storage,
     cache,
     timeoutMs: 20,
+    loadManifest: async () => ({}),
     fetch: async (_url, opts) =>
       new Promise((_resolve, reject) => {
         opts.signal.addEventListener('abort', () => {
@@ -193,6 +196,28 @@ await test('TTS: API key never enters settings; voicePreset sanitizes safely', (
 
   const s4 = C.sanitizeSettings({ voicePresets: [] });
   assert.deepEqual(s4.voicePresets, ['device']);
+});
+
+await test('TTS: plays bundled pre-generated clip first without API key or network', async () => {
+  const storage = makeMemoryStorage();
+  const cache = makeMemoryCache();
+  let playedUrl = null;
+  const ctrl = TTS.createController({
+    storage,
+    cache,
+    loadManifest: async () => ({
+      'Fenrir|Time once gone is gone forever.': './audio/quotes/Fenrir/time-once-gone-is-gone-forever.wav',
+    }),
+    playUrl: async (url) => { playedUrl = url; },
+    fetch: async () => { throw new Error('should not call API when bundled exists'); },
+  });
+  const res = await ctrl.speakNow({
+    quote: 'Time once gone is gone forever.',
+    presetId: 'fenrir',
+    deviceSpeakFn: () => { throw new Error('should not fall back to device'); },
+  });
+  assert.equal(res.source, 'bundled');
+  assert.equal(playedUrl, './audio/quotes/Fenrir/time-once-gone-is-gone-forever.wav');
 });
 
 console.log(`\nTTS Summary: ${passed}/${passed + failed} passed, ${failed} failed.`);

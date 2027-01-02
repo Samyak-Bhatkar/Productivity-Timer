@@ -1432,7 +1432,9 @@
         }
         const outcome = await res.promise;
         if (!outcome) return;
-        if (outcome.source === 'api') {
+        if (outcome.source === 'bundled') {
+          statusEl.textContent = `Played ${label} (bundled)`;
+        } else if (outcome.source === 'api') {
           statusEl.textContent = `Played ${label} (Gemini)`;
         } else if (outcome.source === 'cache') {
           statusEl.textContent = `Played ${label} (cached)`;
