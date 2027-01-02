@@ -42,6 +42,7 @@
   let lastRunningKey = null;
   let activeQuote = null;
   let lastNotifQuote = null;
+  let lastVoicePreset = null;
   let speakTimer = null;
   let pendingRankChange = null;
   let idleSinceMs = Date.now();
@@ -179,27 +180,48 @@
     } catch (_) {}
   }
 
+  function getSelectedVoicePresets() {
+    const list = Array.isArray(state.settings.voicePresets) ? state.settings.voicePresets : [];
+    const cleaned = C.sanitizeVoicePresets ? C.sanitizeVoicePresets(list, state.settings.voicePreset) : ['device'];
+    return cleaned.length > 0 ? cleaned : ['device'];
+  }
+
+  function pickRandomVoicePreset() {
+    const list = getSelectedVoicePresets();
+    if (list.length === 1) {
+      lastVoicePreset = list[0];
+      return list[0];
+    }
+    const pool = lastVoicePreset ? list.filter((id) => id !== lastVoicePreset) : list;
+    const src = pool.length > 0 ? pool : list;
+    const chosen = src[Math.floor(Math.random() * src.length)];
+    lastVoicePreset = chosen;
+    return chosen;
+  }
+
   function speakQuote(quote, delayMs = 1100, force = false) {
-    if ((!state.settings.speakQuotes && !force) || !quote) return;
+    if ((!state.settings.speakQuotes && !force) || !quote) return null;
     const rawVol = Number(state.settings.alarmVolume);
     const vol = Math.max(0.15, Math.min(1, Number.isFinite(rawVol) ? rawVol / 100 : 0.6));
     const cleanQuote = C.stripEmojis ? C.stripEmojis(quote) : String(quote).trim();
-    if (!cleanQuote) return;
+    if (!cleanQuote) return null;
+    const chosenPreset = pickRandomVoicePreset();
     stopSpeakingQuote();
     if (tts) {
       tts.speak({
         quote: cleanQuote,
-        presetId: state.settings.voicePreset || 'device',
+        presetId: chosenPreset,
         volume: vol,
         delayMs,
         deviceSpeakFn: (t) => speakWithDeviceVoice(t, vol),
       });
-      return;
+      return chosenPreset;
     }
     speakTimer = setTimeout(() => {
       speakTimer = null;
       speakWithDeviceVoice(cleanQuote, vol);
     }, delayMs);
+    return chosenPreset;
   }
 
   function nextNotificationQuote() {
@@ -1190,8 +1212,10 @@
     $('set-notif-enabled').checked = s.notificationsEnabled;
     const speakEl = $('set-speak-quotes');
     if (speakEl) speakEl.checked = Boolean(s.speakQuotes);
-    const voicePresetEl = $('set-voice-preset');
-    if (voicePresetEl) voicePresetEl.value = s.voicePreset || 'device';
+    const selectedVoices = getSelectedVoicePresets();
+    document.querySelectorAll('#voice-checklist input[data-voice-preset]').forEach((cb) => {
+      cb.checked = selectedVoices.includes(cb.getAttribute('data-voice-preset'));
+    });
     const ttsKeyEl = $('set-tts-api-key');
     if (ttsKeyEl && tts) ttsKeyEl.value = tts.getApiKey();
     $('set-notify-phone').checked = Boolean(s.notifyPhone);
@@ -1361,23 +1385,41 @@
         applyPatch({ speakQuotes: e.target.checked });
       });
     }
-    const voicePresetEl = $('set-voice-preset');
-    if (voicePresetEl) {
-      voicePresetEl.addEventListener('change', (e) => {
+    document.querySelectorAll('#voice-checklist input[data-voice-preset]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        const boxes = Array.from(document.querySelectorAll('#voice-checklist input[data-voice-preset]'));
+        let checkedIds = boxes.filter((el) => el.checked).map((el) => el.getAttribute('data-voice-preset'));
+        if (checkedIds.length === 0) {
+          // Keep at least one voice selected so quote speech never silently breaks
+          e.target.checked = true;
+          checkedIds = [e.target.getAttribute('data-voice-preset')];
+        }
         stopSpeakingQuote();
-        applyPatch({ voicePreset: e.target.value });
-        if (tts && e.target.value !== 'device' && tts.getApiKey()) {
-          tts.precacheQuotes(state.settings.quotes, e.target.value);
+        applyPatch({ voicePresets: checkedIds, voicePreset: checkedIds[0] });
+        const id = e.target.getAttribute('data-voice-preset');
+        if (e.target.checked && tts && id !== 'device' && tts.getApiKey()) {
+          tts.precacheQuotes(state.settings.quotes, id);
         }
       });
-    }
+    });
     const previewVoiceBtn = $('btn-preview-voice');
     if (previewVoiceBtn) {
       previewVoiceBtn.addEventListener('click', () => {
         const q = pickRandomQuote(lastNotifQuote);
         if (!q) return;
         lastNotifQuote = q;
-        speakQuote(q, 0, true);
+        const chosen = speakQuote(q, 0, true);
+        const statusEl = $('voice-preview-status');
+        if (statusEl && chosen) {
+          const meta = C.VOICE_PRESETS && C.VOICE_PRESETS[chosen];
+          const label = meta ? meta.label : chosen;
+          const hasGemini = chosen !== 'device' && tts && tts.getApiKey();
+          statusEl.textContent = hasGemini
+            ? `Previewing ${label}`
+            : chosen === 'device'
+              ? 'Previewing Device voice'
+              : `No API key saved — using Device voice instead of ${label}.`;
+        }
       });
     }
     const ttsKeyEl = $('set-tts-api-key');
@@ -1483,8 +1525,10 @@
         persist(true);
         renderQuotesList();
         renderDial();
-        if (tts && state.settings.voicePreset !== 'device' && tts.getApiKey()) {
-          tts.precacheQuotes([text], state.settings.voicePreset);
+        if (tts && tts.getApiKey()) {
+          for (const id of getSelectedVoicePresets()) {
+            if (id !== 'device') tts.precacheQuotes([text], id);
+          }
         }
       }
       addQuoteInput.value = '';

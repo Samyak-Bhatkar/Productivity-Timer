@@ -186,6 +186,13 @@ await test('TTS: API key never enters settings; voicePreset sanitizes safely', (
 
   const s2 = C.sanitizeSettings({ voicePreset: 'strict' });
   assert.equal(s2.voicePreset, 'strict');
+  assert.deepEqual(s2.voicePresets, ['strict']);
+
+  const s3 = C.sanitizeSettings({ voicePresets: ['mentor', 'bogus', 'strict', 'mentor'] });
+  assert.deepEqual(s3.voicePresets, ['mentor', 'strict']);
+
+  const s4 = C.sanitizeSettings({ voicePresets: [] });
+  assert.deepEqual(s4.voicePresets, ['device']);
 });
 
 console.log(`\nTTS Summary: ${passed}/${passed + failed} passed, ${failed} failed.`);

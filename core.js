@@ -163,6 +163,7 @@
       notificationsEnabled: true,
       speakQuotes: true,
       voicePreset: 'device',
+      voicePresets: ['device'],
       notifyPhone: false,
       reminderMinutes: 0,
       idleReminderMinutes: 15,
@@ -184,6 +185,22 @@
       if (out.length >= 100) break;
     }
     return out;
+  }
+
+  function sanitizeVoicePresets(rawList, fallbackSingle) {
+    if (Array.isArray(rawList)) {
+      const seen = new Set();
+      const out = [];
+      for (const id of rawList) {
+        if (VALID_VOICE_PRESETS.includes(id) && !seen.has(id)) {
+          seen.add(id);
+          out.push(id);
+        }
+      }
+      if (out.length > 0) return out;
+    }
+    if (VALID_VOICE_PRESETS.includes(fallbackSingle)) return [fallbackSingle];
+    return ['device'];
   }
 
   function sanitizeSettings(raw) {
@@ -208,6 +225,7 @@
       notificationsEnabled: raw.notificationsEnabled !== undefined ? Boolean(raw.notificationsEnabled) : d.notificationsEnabled,
       speakQuotes: raw.speakQuotes !== undefined ? Boolean(raw.speakQuotes) : d.speakQuotes,
       voicePreset: VALID_VOICE_PRESETS.includes(raw.voicePreset) ? raw.voicePreset : d.voicePreset,
+      voicePresets: sanitizeVoicePresets(raw.voicePresets, raw.voicePreset),
       notifyPhone: Boolean(raw.notifyPhone),
       reminderMinutes: Math.round(clamp(raw.reminderMinutes, 0, 60, d.reminderMinutes)),
       idleReminderMinutes: Math.round(clamp(raw.idleReminderMinutes, 0, 120, d.idleReminderMinutes)),
@@ -1355,6 +1373,7 @@
     RANK_STEP_MINUTES,
     RANKS,
     VOICE_PRESETS,
+    sanitizeVoicePresets,
     stripEmojis,
     voiceCacheKey,
     MAX_PROJECT_NAME_LEN,

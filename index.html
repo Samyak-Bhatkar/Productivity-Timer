@@ -404,16 +404,29 @@
             <input id="set-speak-quotes" class="gd-switch" type="checkbox" />
           </div>
           <div class="setting-row">
-            <span>Voice</span>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <select id="set-voice-preset" class="gd-select">
-                <option value="device">Device voice</option>
-                <option value="mentor">Calm Mentor (Sulafat)</option>
-                <option value="energy">Energy Coach (Puck)</option>
-                <option value="strict">Strict Coach (Kore)</option>
-              </select>
-              <button id="btn-preview-voice" class="pill-btn" type="button">Preview</button>
+            <div>
+              <div>Voices (picked randomly)</div>
+              <div id="voice-preview-status" class="muted-text">Check one or more voices to rotate each time.</div>
             </div>
+            <button id="btn-preview-voice" class="pill-btn" type="button">Preview</button>
+          </div>
+          <div id="voice-checklist" style="display:flex;flex-direction:column;gap:6px;padding:0 0 10px 8px;">
+            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+              <input class="gd-switch" type="checkbox" data-voice-preset="mentor" />
+              <span>Calm Mentor (Sulafat)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+              <input class="gd-switch" type="checkbox" data-voice-preset="energy" />
+              <span>Energy Coach (Puck)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+              <input class="gd-switch" type="checkbox" data-voice-preset="strict" />
+              <span>Strict Coach (Kore)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+              <input class="gd-switch" type="checkbox" data-voice-preset="device" />
+              <span>Device voice</span>
+            </label>
           </div>
           <div class="setting-row">
             <span>Gemini API key (local only)</span>
