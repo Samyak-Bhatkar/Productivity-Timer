@@ -2,7 +2,18 @@ import { readJsonBody, requireOwner, sendJson } from './_lib/shared.js';
 
 const TTS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent';
-const VALID_VOICES = new Set(['Sulafat', 'Puck', 'Kore']);
+const VALID_VOICES = new Set([
+  'Sulafat',
+  'Puck',
+  'Kore',
+  'Charon',
+  'Fenrir',
+  'Aoede',
+  'Leda',
+  'Orus',
+  'Zephyr',
+  'Enceladus',
+]);
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {

@@ -406,31 +406,63 @@
           <div class="setting-row">
             <div>
               <div>Voices (picked randomly)</div>
-              <div id="voice-preview-status" class="muted-text">Check one or more voices to rotate each time.</div>
+              <div id="voice-preview-status" class="muted-text">Powered by Vercel key when signed in.</div>
             </div>
-            <button id="btn-preview-voice" class="pill-btn" type="button">Preview</button>
-          </div>
-          <div id="voice-checklist" style="display:flex;flex-direction:column;gap:6px;padding:0 0 10px 8px;">
-            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
-              <input class="gd-switch" type="checkbox" data-voice-preset="mentor" />
-              <span>Calm Mentor (Sulafat)</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
-              <input class="gd-switch" type="checkbox" data-voice-preset="energy" />
-              <span>Energy Coach (Puck)</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
-              <input class="gd-switch" type="checkbox" data-voice-preset="strict" />
-              <span>Strict Coach (Kore)</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
-              <input class="gd-switch" type="checkbox" data-voice-preset="device" />
-              <span>Device voice</span>
-            </label>
-          </div>
-          <div class="setting-row">
-            <span>Gemini API key (local only)</span>
-            <input id="set-tts-api-key" class="gd-input" type="password" autocomplete="off" placeholder="Optional" />
+            <div style="display:flex;gap:8px;align-items:center;">
+              <details id="voice-dropdown" style="position:relative;">
+                <summary id="voice-dropdown-summary" class="gd-input gd-input-sel" style="list-style:none;display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none;">
+                  <span id="voice-dropdown-label">Device voice</span>
+                  <span aria-hidden="true" style="opacity:0.8;font-size:11px;">▾</span>
+                </summary>
+                <div id="voice-checklist" style="position:absolute;right:0;top:calc(100% + 4px);z-index:40;min-width:240px;max-height:240px;overflow-y:auto;padding:10px 12px;border-radius:10px;border:1px solid var(--border, rgba(255,255,255,0.14));background:var(--surface, #0b0d12);box-shadow:0 12px 32px rgba(0,0,0,0.55);display:flex;flex-direction:column;gap:8px;">
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="mentor" />
+                    <span>Calm Mentor (Sulafat)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="energy" />
+                    <span>Energy Coach (Puck)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="strict" />
+                    <span>Strict Coach (Kore)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="charon" />
+                    <span>Charon (Deep &amp; Steady)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="fenrir" />
+                    <span>Fenrir (Energetic)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="aoede" />
+                    <span>Aoede (Clear &amp; Natural)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="leda" />
+                    <span>Leda (Crisp)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="orus" />
+                    <span>Orus (Firm &amp; Resonant)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="zephyr" />
+                    <span>Zephyr (Bright)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="enceladus" />
+                    <span>Enceladus (Calm &amp; Soft)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;">
+                    <input class="gd-switch" type="checkbox" data-voice-preset="device" />
+                    <span>Device voice</span>
+                  </label>
+                </div>
+              </details>
+              <button id="btn-preview-voice" class="pill-btn" type="button">Preview</button>
+            </div>
           </div>
           <div class="setting-row">
             <span>Check desktop notification</span>

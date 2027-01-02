@@ -1216,8 +1216,7 @@
     document.querySelectorAll('#voice-checklist input[data-voice-preset]').forEach((cb) => {
       cb.checked = selectedVoices.includes(cb.getAttribute('data-voice-preset'));
     });
-    const ttsKeyEl = $('set-tts-api-key');
-    if (ttsKeyEl && tts) ttsKeyEl.value = tts.getApiKey();
+    updateVoiceDropdownLabel(selectedVoices);
     $('set-notify-phone').checked = Boolean(s.notifyPhone);
     $('set-reminder').value = s.reminderMinutes;
     $('set-idle-reminder').value = s.idleReminderMinutes;
@@ -1230,6 +1229,21 @@
       window.GDCloudPush.refreshStatus();
     }
     renderQuotesList();
+  }
+
+  function updateVoiceDropdownLabel(selectedVoices) {
+    const labelEl = $('voice-dropdown-label');
+    if (!labelEl) return;
+    if (!selectedVoices || selectedVoices.length === 0) {
+      labelEl.textContent = 'Device voice';
+      return;
+    }
+    if (selectedVoices.length === 1) {
+      const meta = C.VOICE_PRESETS && C.VOICE_PRESETS[selectedVoices[0]];
+      labelEl.textContent = meta ? meta.label.replace(/\s*\([^)]*\)/, '') : selectedVoices[0];
+      return;
+    }
+    labelEl.textContent = `${selectedVoices.length} voices`;
   }
 
   function renderQuotesList() {
@@ -1396,6 +1410,7 @@
         }
         stopSpeakingQuote();
         applyPatch({ voicePresets: checkedIds, voicePreset: checkedIds[0] });
+        updateVoiceDropdownLabel(checkedIds);
         const id = e.target.getAttribute('data-voice-preset');
         if (e.target.checked && tts && id !== 'device' && (tts.getApiKey() || (tts.hasServerProxy && tts.hasServerProxy()))) {
           tts.precacheQuotes(state.settings.quotes, id);

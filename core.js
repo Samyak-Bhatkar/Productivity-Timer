@@ -42,11 +42,18 @@
   const MAX_PROJECT_NAME_LEN = 80;
   const VALID_MODES = ['pomodoro', 'shortBreak', 'longBreak'];
   const VALID_WEEK_STARTS = ['monday', 'saturday', 'sunday'];
-  const VALID_VOICE_PRESETS = ['device', 'mentor', 'energy', 'strict'];
+  const VALID_VOICE_PRESETS = ['device', 'mentor', 'energy', 'strict', 'charon', 'fenrir', 'aoede', 'leda', 'orus', 'zephyr', 'enceladus'];
   const VOICE_PRESETS = {
-    mentor: { id: 'mentor', label: 'Calm Mentor', voiceName: 'Sulafat', style: 'warm, calm, encouraging' },
-    energy: { id: 'energy', label: 'Energy Coach', voiceName: 'Puck', style: 'upbeat, motivating' },
-    strict: { id: 'strict', label: 'Strict Coach', voiceName: 'Kore', style: 'firm, direct, confident' },
+    mentor: { id: 'mentor', label: 'Calm Mentor (Sulafat)', voiceName: 'Sulafat', style: 'warm, calm, encouraging' },
+    energy: { id: 'energy', label: 'Energy Coach (Puck)', voiceName: 'Puck', style: 'upbeat, motivating' },
+    strict: { id: 'strict', label: 'Strict Coach (Kore)', voiceName: 'Kore', style: 'firm, direct, confident' },
+    charon: { id: 'charon', label: 'Charon (Deep & Steady)', voiceName: 'Charon', style: 'deep, informative, steady' },
+    fenrir: { id: 'fenrir', label: 'Fenrir (Energetic)', voiceName: 'Fenrir', style: 'excitable, energetic' },
+    aoede: { id: 'aoede', label: 'Aoede (Clear & Natural)', voiceName: 'Aoede', style: 'breezy, clear, natural' },
+    leda: { id: 'leda', label: 'Leda (Crisp)', voiceName: 'Leda', style: 'youthful, crisp' },
+    orus: { id: 'orus', label: 'Orus (Firm & Resonant)', voiceName: 'Orus', style: 'firm, resonant' },
+    zephyr: { id: 'zephyr', label: 'Zephyr (Bright)', voiceName: 'Zephyr', style: 'bright, friendly' },
+    enceladus: { id: 'enceladus', label: 'Enceladus (Calm & Soft)', voiceName: 'Enceladus', style: 'calm, gentle' },
     device: { id: 'device', label: 'Device voice', voiceName: null, style: null },
   };
   const VALID_THEMES = ['grand-dial', 'obsidian-silver', 'warm-bronze', 'sapphire'];
