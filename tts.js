@@ -17,8 +17,9 @@
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent';
   const DB_NAME = 'grand_dial_tts_cache';
   const STORE_NAME = 'clips';
-  const API_TIMEOUT_MS = 4000;
-  const RATE_LIMIT_COOLDOWN_MS = 60000;
+  const API_TIMEOUT_MS = 6000;
+  const PREVIEW_TIMEOUT_MS = 12000;
+  const RATE_LIMIT_COOLDOWN_MS = 30000;
 
   function stripEmojisLocal(text) {
     if (Core && typeof Core.stripEmojis === 'function') return Core.stripEmojis(text);
@@ -75,13 +76,44 @@
     };
   }
 
+  function wrapPcmAsWav(pcmBytes, sampleRate) {
+    const rate = Number(sampleRate) > 0 ? Number(sampleRate) : 24000;
+    const dataLen = pcmBytes.byteLength;
+    const buffer = new ArrayBuffer(44 + dataLen);
+    const view = new DataView(buffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataLen, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, dataLen, true);
+    new Uint8Array(buffer, 44).set(pcmBytes);
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
   function base64ToBlob(base64, mimeType) {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new Blob([bytes], { type: mimeType || 'audio/wav' });
+    const mt = String(mimeType || 'audio/wav');
+    if (/l16|pcm/i.test(mt)) {
+      const rateMatch = mt.match(/rate=(\d+)/i);
+      const rate = rateMatch ? Number(rateMatch[1]) : 24000;
+      return wrapPcmAsWav(bytes, rate);
+    }
+    return new Blob([bytes], { type: mt });
   }
 
   function openCacheDb() {
@@ -216,9 +248,9 @@
       }
     }
 
-    async function fetchFromGemini(cleanQuote, presetId, apiKey) {
+    async function fetchFromGemini(cleanQuote, presetId, apiKey, reqTimeoutMs) {
       if (!fetchFn || !apiKey) return { ok: false, reason: 'no_key' };
-      if (Date.now() < rateLimitedUntil) return { ok: false, reason: 'rate_limited' };
+      if (Date.now() < rateLimitedUntil) return { ok: false, status: 429, reason: 'rate_limited' };
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return { ok: false, reason: 'offline' };
       }
@@ -229,7 +261,7 @@
       if (ac) {
         timer = setTimeout(() => {
           try { ac.abort(); } catch (_) {}
-        }, timeoutMs);
+        }, reqTimeoutMs || timeoutMs);
       }
 
       try {
@@ -274,9 +306,9 @@
       );
     }
 
-    async function fetchFromServerProxy(cleanQuote, presetId) {
+    async function fetchFromServerProxy(cleanQuote, presetId, reqTimeoutMs) {
       if (!fetchFn || !hasServerProxy()) return { ok: false, reason: 'no_auth' };
-      if (Date.now() < rateLimitedUntil) return { ok: false, reason: 'rate_limited' };
+      if (Date.now() < rateLimitedUntil) return { ok: false, status: 429, reason: 'rate_limited' };
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return { ok: false, reason: 'offline' };
       }
@@ -291,7 +323,7 @@
       if (ac) {
         timer = setTimeout(() => {
           try { ac.abort(); } catch (_) {}
-        }, timeoutMs);
+        }, reqTimeoutMs || timeoutMs);
       }
 
       try {
@@ -335,15 +367,15 @@
       }
     }
 
-    async function fetchAudio(cleanQuote, presetId, apiKey) {
+    async function fetchAudio(cleanQuote, presetId, apiKey, reqTimeoutMs) {
       if (hasServerProxy()) {
-        const proxyRes = await fetchFromServerProxy(cleanQuote, presetId);
+        const proxyRes = await fetchFromServerProxy(cleanQuote, presetId, reqTimeoutMs);
         if (proxyRes.ok || !apiKey) return proxyRes;
       }
-      return fetchFromGemini(cleanQuote, presetId, apiKey);
+      return fetchFromGemini(cleanQuote, presetId, apiKey, reqTimeoutMs);
     }
 
-    async function speakNow({ quote, presetId, volume = 0.7, deviceSpeakFn }) {
+    async function speakNow({ quote, presetId, volume = 0.7, isPreview = false, deviceSpeakFn }) {
       const cleanQuote = stripEmojisLocal(quote);
       if (!cleanQuote) return { source: 'none', cleanQuote: '' };
 
@@ -352,7 +384,7 @@
 
       if (!preset.voiceName || (!apiKey && !hasServerProxy())) {
         if (typeof deviceSpeakFn === 'function') deviceSpeakFn(cleanQuote);
-        return { source: 'device', cleanQuote };
+        return { source: 'device', cleanQuote, fallbackReason: preset.voiceName ? 'no_key' : null };
       }
 
       const key = makeCacheKey(preset.id, cleanQuote);
@@ -366,30 +398,32 @@
         }
       }
 
-      const apiRes = await fetchAudio(cleanQuote, preset.id, apiKey);
+      const reqTimeoutMs = deps.timeoutMs ? timeoutMs : (isPreview ? PREVIEW_TIMEOUT_MS : timeoutMs);
+      const apiRes = await fetchAudio(cleanQuote, preset.id, apiKey, reqTimeoutMs);
       if (apiRes.ok && apiRes.clip) {
         await cache.set(key, apiRes.clip);
         try {
           await playClip(apiRes.clip, volume);
           return { source: 'api', cleanQuote };
-        } catch (_) {
-          // Fall through silently to device voice
+        } catch (err) {
+          if (typeof deviceSpeakFn === 'function') deviceSpeakFn(cleanQuote);
+          return { source: 'device', cleanQuote, fallbackReason: 'playback_error' };
         }
       }
 
       if (typeof deviceSpeakFn === 'function') deviceSpeakFn(cleanQuote);
-      return { source: 'device', cleanQuote, fallbackReason: apiRes.reason };
+      return { source: 'device', cleanQuote, fallbackReason: apiRes.reason, status: apiRes.status || null };
     }
 
-    function speak({ quote, presetId, volume = 0.7, delayMs = 0, deviceSpeakFn }) {
+    function speak({ quote, presetId, volume = 0.7, delayMs = 0, isPreview = false, deviceSpeakFn }) {
       stop();
       if (!delayMs || delayMs <= 0) {
-        return speakNow({ quote, presetId, volume, deviceSpeakFn });
+        return speakNow({ quote, presetId, volume, isPreview, deviceSpeakFn });
       }
       return new Promise((resolve) => {
         delayTimer = setTimeout(() => {
           delayTimer = null;
-          speakNow({ quote, presetId, volume, deviceSpeakFn }).then(resolve);
+          speakNow({ quote, presetId, volume, isPreview, deviceSpeakFn }).then(resolve);
         }, delayMs);
       });
     }

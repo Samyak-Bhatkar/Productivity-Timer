@@ -59,9 +59,11 @@ export default async function handler(req, res) {
     });
 
     if (upstream.status === 429) {
+      console.error('[api/tts] rate_limited', { voiceName });
       return sendJson(res, 429, { ok: false, error: 'Gemini TTS rate limited' });
     }
     if (!upstream.ok) {
+      console.error('[api/tts] upstream_error', { status: upstream.status, voiceName });
       return sendJson(res, upstream.status === 401 || upstream.status === 403 ? 502 : upstream.status, {
         ok: false,
         error: `Gemini TTS returned ${upstream.status}`,
@@ -78,12 +80,15 @@ export default async function handler(req, res) {
       json.candidates[0].content.parts[0];
     const inline = part && part.inlineData;
     if (!inline || typeof inline.data !== 'string' || !inline.data) {
+      console.error('[api/tts] empty_audio', { voiceName });
       return sendJson(res, 502, { ok: false, error: 'Gemini TTS returned no audio data' });
     }
 
+    const mimeType = typeof inline.mimeType === 'string' && inline.mimeType ? inline.mimeType : 'audio/wav';
+    console.log('[api/tts] ok', { voiceName, mimeType, bytes: inline.data.length });
     return sendJson(res, 200, {
       ok: true,
-      mimeType: typeof inline.mimeType === 'string' && inline.mimeType ? inline.mimeType : 'audio/wav',
+      mimeType,
       data: inline.data,
     });
   } catch (err) {
