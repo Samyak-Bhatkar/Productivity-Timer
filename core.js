@@ -773,9 +773,13 @@
     const toMaintainTomorrowMinutes = rank === 0 ? 0 : Math.max(0, Math.ceil(rankFloorMinutes - projectedTomorrowMinutes));
     const willDemoteTomorrow = rank > 0 && toMaintainTomorrowMinutes > 0;
     const tomorrowRankIfNoWork = Math.min(maxRank, Math.floor(projectedTomorrowMinutes / RANK_STEP_MINUTES));
+    const maxTotalMinutes = maxRank * RANK_STEP_MINUTES;
     const progressPct = isMaxRank
       ? 100
       : Math.min(100, Math.max(0, ((last7Minutes - rankFloorMinutes) / RANK_STEP_MINUTES) * 100));
+    const overallProgressPct = maxTotalMinutes > 0
+      ? Math.min(100, Math.max(0, (last7Minutes / maxTotalMinutes) * 100))
+      : 100;
 
     return {
       rank,
@@ -784,6 +788,7 @@
       nextRankName: isMaxRank ? null : RANKS[rank + 1],
       last7Minutes,
       stepMinutes: RANK_STEP_MINUTES,
+      maxTotalMinutes,
       rankFloorMinutes,
       nextRankMinutes,
       toAdvanceMinutes,
@@ -794,6 +799,7 @@
       tomorrowRankIfNoWork,
       tomorrowRankNameIfNoWork: RANKS[tomorrowRankIfNoWork],
       progressPct,
+      overallProgressPct,
     };
   }
 

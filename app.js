@@ -141,6 +141,7 @@
     const opts = {
       body,
       requireInteraction: Boolean(persistent),
+      renotify: Boolean(persistent),
       tag: persistent ? 'grand-dial-alarm' : 'grand-dial-reminder',
     };
     showSystemNotification(title, opts, () => {
@@ -546,11 +547,11 @@
     if (totalEl) totalEl.textContent = `${Math.round(r.last7Minutes)} min / 7d`;
     const pb = $('rank-progressbar');
     if (pb) {
-      pb.setAttribute('aria-valuemax', String(r.stepMinutes));
-      pb.setAttribute('aria-valuenow', String(Math.round(r.isMaxRank ? r.stepMinutes : r.last7Minutes - r.rankFloorMinutes)));
+      pb.setAttribute('aria-valuemax', String(r.maxTotalMinutes));
+      pb.setAttribute('aria-valuenow', String(Math.min(r.maxTotalMinutes, Math.round(r.last7Minutes))));
     }
     const pf = $('rank-progress-fill');
-    if (pf) pf.style.width = `${r.progressPct.toFixed(1)}%`;
+    if (pf) pf.style.width = `${r.overallProgressPct.toFixed(2)}%`;
 
     if (banner) {
       banner.classList.toggle('is-at-risk', r.willDemoteTomorrow);
