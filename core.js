@@ -42,6 +42,13 @@
   const MAX_PROJECT_NAME_LEN = 80;
   const VALID_MODES = ['pomodoro', 'shortBreak', 'longBreak'];
   const VALID_WEEK_STARTS = ['monday', 'saturday', 'sunday'];
+  const VALID_VOICE_PRESETS = ['device', 'mentor', 'energy', 'strict'];
+  const VOICE_PRESETS = {
+    mentor: { id: 'mentor', label: 'Calm Mentor', voiceName: 'Sulafat', style: 'warm, calm, encouraging' },
+    energy: { id: 'energy', label: 'Energy Coach', voiceName: 'Puck', style: 'upbeat, motivating' },
+    strict: { id: 'strict', label: 'Strict Coach', voiceName: 'Kore', style: 'firm, direct, confident' },
+    device: { id: 'device', label: 'Device voice', voiceName: null, style: null },
+  };
   const VALID_THEMES = ['grand-dial', 'obsidian-silver', 'warm-bronze', 'sapphire'];
   const VALID_ALARMS = ['bell', 'chime', 'digital', 'kitchen'];
   const VALID_FOCUS_SOUNDS = ['none', 'tick-slow', 'tick-fast', 'white', 'brown'];
@@ -155,6 +162,7 @@
       darkModeRunning: false,
       notificationsEnabled: true,
       speakQuotes: true,
+      voicePreset: 'device',
       notifyPhone: false,
       reminderMinutes: 0,
       idleReminderMinutes: 15,
@@ -199,6 +207,7 @@
       darkModeRunning: Boolean(raw.darkModeRunning),
       notificationsEnabled: raw.notificationsEnabled !== undefined ? Boolean(raw.notificationsEnabled) : d.notificationsEnabled,
       speakQuotes: raw.speakQuotes !== undefined ? Boolean(raw.speakQuotes) : d.speakQuotes,
+      voicePreset: VALID_VOICE_PRESETS.includes(raw.voicePreset) ? raw.voicePreset : d.voicePreset,
       notifyPhone: Boolean(raw.notifyPhone),
       reminderMinutes: Math.round(clamp(raw.reminderMinutes, 0, 60, d.reminderMinutes)),
       idleReminderMinutes: Math.round(clamp(raw.idleReminderMinutes, 0, 120, d.idleReminderMinutes)),
@@ -1314,6 +1323,20 @@
     return out;
   }
 
+  function stripEmojis(text) {
+    if (typeof text !== 'string') return '';
+    return text
+      .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  function voiceCacheKey(presetId, quote) {
+    const p = VOICE_PRESETS[presetId] || VOICE_PRESETS.device;
+    const clean = stripEmojis(quote);
+    return `${p.voiceName || 'device'}|${p.style || ''}|${clean}`;
+  }
+
   function shouldRingFromPush(state, intent) {
     if (!intent || typeof intent !== 'object') return false;
     const t = state.timer;
@@ -1331,6 +1354,9 @@
     XP_PER_LEVEL,
     RANK_STEP_MINUTES,
     RANKS,
+    VOICE_PRESETS,
+    stripEmojis,
+    voiceCacheKey,
     MAX_PROJECT_NAME_LEN,
     pad2,
     toDateKey,

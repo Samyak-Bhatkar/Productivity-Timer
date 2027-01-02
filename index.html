@@ -404,6 +404,22 @@
             <input id="set-speak-quotes" class="gd-switch" type="checkbox" />
           </div>
           <div class="setting-row">
+            <span>Voice</span>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="set-voice-preset" class="gd-select">
+                <option value="device">Device voice</option>
+                <option value="mentor">Calm Mentor (Sulafat)</option>
+                <option value="energy">Energy Coach (Puck)</option>
+                <option value="strict">Strict Coach (Kore)</option>
+              </select>
+              <button id="btn-preview-voice" class="pill-btn" type="button">Preview</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span>Gemini API key (local only)</span>
+            <input id="set-tts-api-key" class="gd-input" type="password" autocomplete="off" placeholder="Optional" />
+          </div>
+          <div class="setting-row">
             <span>Check desktop notification</span>
             <button id="btn-test-notif" class="pill-btn pill-btn-gold" type="button">Test Notification</button>
           </div>
@@ -501,6 +517,7 @@
   </div>
 
   <script src="./core.js"></script>
+  <script src="./tts.js"></script>
   <script src="./audio.js"></script>
   <script src="./app.js"></script>
   <script type="module" src="./cloud-sync.js"></script>
