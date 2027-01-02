@@ -42,6 +42,7 @@
   let lastRunningKey = null;
   let activeQuote = null;
   let lastNotifQuote = null;
+  let speakTimer = null;
   let pendingRankChange = null;
   let idleSinceMs = Date.now();
   let lastIdleNudgeAt = 0;
@@ -137,11 +138,59 @@
     return Promise.resolve();
   }
 
-  function withRandomQuote(body) {
+  function stopSpeakingQuote() {
+    if (speakTimer !== null) {
+      clearTimeout(speakTimer);
+      speakTimer = null;
+    }
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {}
+  }
+
+  function pickNaturalVoice() {
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (!voices.length) return null;
+    return (
+      voices.find((v) => /natural|neural|google.*english/i.test(v.name) && /^en/i.test(v.lang)) ||
+      voices.find((v) => /^en(-|_|$)/i.test(v.lang) && v.default) ||
+      voices.find((v) => /^en(-|_|$)/i.test(v.lang)) ||
+      voices[0]
+    );
+  }
+
+  function speakQuote(quote, delayMs = 1100) {
+    if (!state.settings.speakQuotes || !quote) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+    const rawVol = Number(state.settings.alarmVolume);
+    const vol = Math.max(0.15, Math.min(1, Number.isFinite(rawVol) ? rawVol / 100 : 0.6));
+    stopSpeakingQuote();
+    speakTimer = setTimeout(() => {
+      speakTimer = null;
+      try {
+        const u = new SpeechSynthesisUtterance(String(quote));
+        const v = pickNaturalVoice();
+        if (v) u.voice = v;
+        u.rate = 0.92;
+        u.pitch = 0.98;
+        u.volume = vol;
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    }, delayMs);
+  }
+
+  function nextNotificationQuote() {
     const q = pickRandomQuote(lastNotifQuote);
-    if (!q) return body;
+    if (!q) return null;
     lastNotifQuote = q;
-    return `${body}\n~ ${q}`;
+    return q;
+  }
+
+  function withRandomQuote(body, quote) {
+    const q = quote !== undefined ? quote : nextNotificationQuote();
+    return q ? `${body}\n~ ${q}` : body;
   }
 
   function sendNotification(title, body, persistent) {
@@ -182,7 +231,9 @@
       },
     });
     audioBlocked = state.settings.alarmVolume > 0 && audio.isBlocked();
-    sendNotification('Grand Dial', withRandomQuote(label), true);
+    const alarmQuote = nextNotificationQuote();
+    sendNotification('Grand Dial', withRandomQuote(label, alarmQuote), true);
+    speakQuote(alarmQuote, 1100);
 
     if (flashTimer) clearInterval(flashTimer);
     flashPhase = true;
@@ -196,6 +247,7 @@
 
   function haltAlarmEffects() {
     audio.stopAlarm();
+    stopSpeakingQuote();
     if (flashTimer) {
       clearInterval(flashTimer);
       flashTimer = null;
@@ -382,12 +434,15 @@
             idleNudgeCount === 1
               ? 'Still idle — start a focus session or take a break.'
               : `Still idle (${idleNudgeCount}×) — start a focus session or take a break.`;
-          sendNotification('Grand Dial', withRandomQuote(label), false);
+          const idleQuote = nextNotificationQuote();
+          sendNotification('Grand Dial', withRandomQuote(label, idleQuote), false);
+          speakQuote(idleQuote, 1100);
         }
       }
     } else {
       if (idleNudgeCount > 0 && !state.timer.ringing) {
         audio.stopAlarm();
+        stopSpeakingQuote();
       }
       idleSinceMs = now;
       lastIdleNudgeAt = 0;
@@ -1112,6 +1167,8 @@
     $('set-hour-format').value = s.hourFormat;
     $('set-dark-running').checked = s.darkModeRunning;
     $('set-notif-enabled').checked = s.notificationsEnabled;
+    const speakEl = $('set-speak-quotes');
+    if (speakEl) speakEl.checked = Boolean(s.speakQuotes);
     $('set-notify-phone').checked = Boolean(s.notifyPhone);
     $('set-reminder').value = s.reminderMinutes;
     $('set-idle-reminder').value = s.idleReminderMinutes;
@@ -1272,6 +1329,13 @@
       idleNudgeCount = 0;
       applyPatch({ idleReminderMinutes: e.target.value });
     });
+    const speakQuotesEl = $('set-speak-quotes');
+    if (speakQuotesEl) {
+      speakQuotesEl.addEventListener('change', (e) => {
+        if (!e.target.checked) stopSpeakingQuote();
+        applyPatch({ speakQuotes: e.target.checked });
+      });
+    }
     $('set-week-start').addEventListener('change', (e) => applyPatch({ weekStart: e.target.value }));
     $('set-daily-goal').addEventListener('change', (e) => applyPatch({ dailyGoalHours: e.target.value }));
     $('set-casual-mode').addEventListener('change', (e) => {
@@ -1395,19 +1459,23 @@
         if (statusEl) statusEl.textContent = notificationStatusText();
         return;
       }
+      const testQuote = nextNotificationQuote();
+      const testBody = withRandomQuote('Notifications are working!', testQuote);
       try {
         if ('serviceWorker' in navigator) {
           const reg = await navigator.serviceWorker.ready;
           await reg.showNotification('Grand Dial', {
-            body: 'Notifications are working!',
+            body: testBody,
             tag: 'grand-dial-test',
+            renotify: true,
           });
         } else {
           new Notification('Grand Dial', {
-            body: 'Notifications are working!',
+            body: testBody,
             tag: 'grand-dial-test',
           });
         }
+        speakQuote(testQuote, 250);
         if (statusEl) statusEl.textContent = 'Test notification sent';
       } catch (err) {
         if (statusEl) statusEl.textContent = `Could not show notification: ${err && err.message ? err.message : 'blocked'}`;

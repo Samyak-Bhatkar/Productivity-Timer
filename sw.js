@@ -1,5 +1,5 @@
 /* Grand Dial — minimal offline-first service worker for the app shell + Web Push alerts. */
-const CACHE_NAME = 'grand-dial-shell-v18';
+const CACHE_NAME = 'grand-dial-shell-v19';
 const ASSETS = [
   './',
   './index.html',
