@@ -9,6 +9,9 @@
       this.alarmTimer = null;
       this.alarmActive = false;
       this.alarmCount = 0;
+      this.alarmGain = null;
+      this.alarmVolume = 0.8;
+      this.alarmSound = 'bell';
       this.focusNode = null;
       this.focusGain = null;
       this.tickTimer = null;
@@ -49,6 +52,22 @@
       return ctx.state !== 'running';
     }
 
+    setAlarmVolume(volumePct) {
+      const vol = Math.max(0, Math.min(1, (Number(volumePct) || 0) / 100));
+      this.alarmVolume = vol;
+      if (this.ctx && this.alarmGain) {
+        try {
+          this.alarmGain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.02);
+        } catch (_) {
+          this.alarmGain.gain.value = vol;
+        }
+      }
+    }
+
+    setAlarmSound(sound) {
+      this.alarmSound = sound || 'bell';
+    }
+
     playSingleAlarm(sound, volumePct) {
       const vol = Math.max(0, Math.min(1, (Number(volumePct) || 0) / 100));
       if (vol <= 0) return;
@@ -62,6 +81,13 @@
         }
       }
 
+      if (!this.alarmGain) {
+        this.alarmGain = ctx.createGain();
+        this.alarmGain.connect(ctx.destination);
+      }
+      this.alarmGain.gain.cancelScheduledValues(ctx.currentTime);
+      this.alarmGain.gain.setValueAtTime(vol, ctx.currentTime);
+
       const now = ctx.currentTime;
       const playTone = (freq, startOffset, dur, type, peak) => {
         const osc = ctx.createOscillator();
@@ -69,10 +95,10 @@
         osc.type = type;
         osc.frequency.setValueAtTime(freq, now + startOffset);
         gain.gain.setValueAtTime(0.0001, now + startOffset);
-        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * peak), now + startOffset + 0.015);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), now + startOffset + 0.015);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.alarmGain);
         this.activeNodes.add(osc);
         osc.onended = () => {
           this.activeNodes.delete(osc);
@@ -109,6 +135,8 @@
       }
       this.alarmActive = true;
       this.alarmCount = 0;
+      this.alarmSound = sound || 'bell';
+      this.setAlarmVolume(volume);
 
       const ctx = this.ensureContext();
       if (ctx && ctx.state !== 'running') {
@@ -116,7 +144,7 @@
           .then(() => {
             this.onBlockedChange(ctx.state !== 'running');
             if (this.alarmActive && ctx.state === 'running' && this.alarmCount === 0) {
-              this.playSingleAlarm(sound, volume);
+              this.playSingleAlarm(this.alarmSound, this.alarmVolume * 100);
             }
           })
           .catch(() => this.onBlockedChange(true));
@@ -126,7 +154,7 @@
       const fire = () => {
         if (!this.alarmActive) return;
         this.alarmCount += 1;
-        this.playSingleAlarm(sound, volume);
+        this.playSingleAlarm(this.alarmSound, this.alarmVolume * 100);
         if (this.alarmCount >= maxRings) {
           this.stopAlarm();
           if (typeof onAutoEnd === 'function') onAutoEnd();
@@ -135,7 +163,7 @@
 
       fire();
       if (this.alarmActive) {
-        const intervalMs = sound === 'digital' ? 900 : 1400;
+        const intervalMs = this.alarmSound === 'digital' ? 900 : 1400;
         this.alarmTimer = window.setInterval(fire, intervalMs);
       }
     }

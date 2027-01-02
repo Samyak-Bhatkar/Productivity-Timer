@@ -1221,9 +1221,13 @@
     $('set-auto-breaks').addEventListener('change', (e) => applyPatch({ autoStartBreaks: e.target.checked }));
     $('set-auto-pomo').addEventListener('change', (e) => applyPatch({ autoStartPomodoros: e.target.checked }));
     $('set-interval').addEventListener('change', (e) => applyPatch({ longBreakInterval: e.target.value }));
-    $('set-alarm-sound').addEventListener('change', (e) => applyPatch({ alarmSound: e.target.value }));
+    $('set-alarm-sound').addEventListener('change', (e) => {
+      audio.setAlarmSound(e.target.value);
+      applyPatch({ alarmSound: e.target.value });
+    });
     $('set-alarm-vol').addEventListener('input', (e) => {
       $('val-alarm-vol').textContent = e.target.value;
+      audio.setAlarmVolume(e.target.value);
       applyPatch({ alarmVolume: e.target.value });
     });
     $('set-ring-until-stop').addEventListener('change', (e) => applyPatch({ ringUntilStop: e.target.checked }));
