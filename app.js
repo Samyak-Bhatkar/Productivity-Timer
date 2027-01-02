@@ -44,6 +44,7 @@
   let pendingRankChange = null;
   let idleSinceMs = Date.now();
   let lastIdleNudgeAt = 0;
+  let idleNudgeCount = 0;
 
   function pickRandomQuote(exclude) {
     const list = Array.isArray(state.settings.quotes) ? state.settings.quotes.filter(Boolean) : [];
@@ -362,13 +363,27 @@
         const ref = lastIdleNudgeAt || idleSinceMs;
         if (now - ref >= idleMins * 60000) {
           lastIdleNudgeAt = now;
-          audio.playSingleAlarm(state.settings.alarmSound, state.settings.alarmVolume);
-          sendNotification('Grand Dial', 'Still idle — start a focus session or take a break.', false);
+          idleNudgeCount += 1;
+          audio.startAlarm({
+            sound: state.settings.alarmSound,
+            volume: state.settings.alarmVolume,
+            ringUntilStop: false,
+            repeat: idleNudgeCount,
+          });
+          const label =
+            idleNudgeCount === 1
+              ? 'Still idle — start a focus session or take a break.'
+              : `Still idle (${idleNudgeCount}×) — start a focus session or take a break.`;
+          sendNotification('Grand Dial', label, false);
         }
       }
     } else {
+      if (idleNudgeCount > 0 && !state.timer.ringing) {
+        audio.stopAlarm();
+      }
       idleSinceMs = now;
       lastIdleNudgeAt = 0;
+      idleNudgeCount = 0;
     }
   }
 
@@ -1246,6 +1261,7 @@
     $('set-idle-reminder').addEventListener('change', (e) => {
       idleSinceMs = Date.now();
       lastIdleNudgeAt = 0;
+      idleNudgeCount = 0;
       applyPatch({ idleReminderMinutes: e.target.value });
     });
     $('set-week-start').addEventListener('change', (e) => applyPatch({ weekStart: e.target.value }));
