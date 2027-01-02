@@ -48,6 +48,7 @@
   let idleSinceMs = Date.now();
   let lastIdleNudgeAt = 0;
   let idleNudgeCount = 0;
+  let syncGraceUntil = Date.now() + 2000;
 
   function pickRandomQuote(exclude) {
     const list = Array.isArray(state.settings.quotes) ? state.settings.quotes.filter(Boolean) : [];
@@ -407,8 +408,19 @@
     }, 6000);
   }
 
+  function shouldDeferExpiredTick(now) {
+    if (now >= syncGraceUntil) return false;
+    if (state.timer.status !== 'running' || state.timer.endAt === null || state.timer.endAt > now) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    const sync = window.GDCloudTimerSync;
+    if (!sync || typeof sync.isReady !== 'function') return true;
+    if (typeof sync.isSignedIn === 'function' && !sync.isSignedIn()) return false;
+    return !sync.isReady();
+  }
+
   function runTick() {
     const now = Date.now();
+    if (shouldDeferExpiredTick(now)) return;
     const todayKey = C.toDateKey(now);
     const dayChanged = todayKey !== lastDayKey;
     if (dayChanged) lastDayKey = todayKey;
@@ -1690,7 +1702,13 @@
       if (ev.key === STORAGE_KEY) syncFromStorage();
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') runTick();
+      if (document.visibilityState === 'visible') {
+        const sync = window.GDCloudTimerSync;
+        if (sync && sync.isSignedIn && sync.isSignedIn()) {
+          syncGraceUntil = Date.now() + 2000;
+        }
+        runTick();
+      }
     });
   }
 
@@ -1733,6 +1751,7 @@
       return true;
     },
     applyRemoteTimer(remote) {
+      syncGraceUntil = 0;
       const res = C.applyRemoteTimerDoc(state, remote, Date.now());
       if (!res.applied) return res;
       if (res.shouldStopAlarm) haltAlarmEffects();

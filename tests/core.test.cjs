@@ -545,6 +545,39 @@ test('Timer sync: builds doc, applies remote start/pause/stop, and never re-ring
   assert.strictEqual(phoneLate.timer.ringing, false);
 });
 
+test('Timer sync: stale Stop Alarm from old session never stops a newer running session', () => {
+  const laptop = C.defaultState(BASE_TIME);
+  const phone = C.defaultState(BASE_TIME);
+
+  // Old Session A ran on phone and expired while offline
+  C.startTimer(phone, BASE_TIME + 1000);
+  const sessionAId = phone.timer.sessionId;
+  const endA = phone.timer.endAt;
+
+  // After power cut, laptop started a brand-new Session B
+  C.startTimer(laptop, endA + 60000);
+  const sessionBId = laptop.timer.sessionId;
+  assert.notStrictEqual(sessionAId, sessionBId);
+
+  // Phone wakes offline, completes old Session A, and user taps Stop Alarm
+  C.tickTimer(phone, endA + 120000);
+  C.stopAlarm(phone, endA + 125000);
+  const staleStopDoc = C.buildTimerSyncDoc(phone, 'phone');
+
+  // Laptop receives staleStopDoc -> MUST keep running Session B!
+  const res = C.applyRemoteTimerDoc(laptop, staleStopDoc, endA + 126000);
+  assert.strictEqual(res.applied, false);
+  assert.strictEqual(laptop.timer.status, 'running');
+  assert.strictEqual(laptop.timer.sessionId, sessionBId);
+
+  // Legitimate Reset from another device after an earlier stop STILL works normally
+  C.resetTimer(phone, endA + 130000);
+  const resetDoc = C.buildTimerSyncDoc(phone, 'phone');
+  const resReset = C.applyRemoteTimerDoc(laptop, resetDoc, endA + 131000);
+  assert.strictEqual(resReset.applied, true);
+  assert.strictEqual(laptop.timer.status, 'idle');
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed, ${failed.length} failed.`);
 if (failed.length > 0) process.exit(1);

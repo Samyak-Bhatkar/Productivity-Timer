@@ -56,6 +56,7 @@ let currentUser = null;
 let uploadTimer = null;
 let timerUploadHandle = null;
 let unsubTimerSync = null;
+let firstTimerSyncDone = false;
 let lastScheduledKey = null;
 let syncing = false;
 let lastSyncedAt = null;
@@ -132,15 +133,18 @@ function stopTimerListener() {
 
 function startTimerListener(uid) {
   stopTimerListener();
+  firstTimerSyncDone = false;
   unsubTimerSync = onSnapshot(
     timerSyncRef(uid),
     (snap) => {
+      firstTimerSyncDone = true;
       if (!snap.exists() || !window.GDAppCloud || !window.GDAppCloud.applyRemoteTimer) return;
       const data = snap.data();
       if (!data || data.updatedBy === DEVICE_ID) return;
       window.GDAppCloud.applyRemoteTimer(data);
     },
     (err) => {
+      firstTimerSyncDone = true;
       if (window.GDAppCloud) {
         window.GDAppCloud.setCloudWarning(`Cloud timer sync paused: ${err && err.message ? err.message : 'offline or denied'}`);
       }
@@ -360,6 +364,15 @@ window.GDCloudPush = {
     } catch (err) {
       return { ok: false, message: err && err.message ? err.message : 'Failed to subscribe for push.' };
     }
+  },
+};
+
+window.GDCloudTimerSync = {
+  isSignedIn() {
+    return Boolean(currentUser);
+  },
+  isReady() {
+    return firstTimerSyncDone;
   },
 };
 

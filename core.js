@@ -1308,6 +1308,31 @@
 
     const remoteRinging = Boolean(remote.ringing);
     const remoteRingId = typeof remote.ringingSessionId === 'string' ? remote.ringingSessionId : null;
+    const isStopEvent =
+      typeof remote.lastStoppedAt === 'number' &&
+      Number.isFinite(remote.lastStoppedAt) &&
+      remote.lastStoppedAt === remoteUpdated;
+    const isStaleStopConflict =
+      isStopEvent &&
+      !remoteRinging &&
+      status === 'idle' &&
+      t.status === 'running' &&
+      Boolean(t.sessionId) &&
+      Boolean(remote.lastStoppedSessionId) &&
+      remote.lastStoppedSessionId !== t.sessionId;
+    if (isStaleStopConflict) {
+      t.lastStoppedSessionId = mergedStoppedId;
+      t.lastStoppedAt = mergedStoppedAt;
+      if (t.ringing && t.ringingSessionId === remote.lastStoppedSessionId) {
+        t.ringing = false;
+        t.ringingMode = null;
+        t.ringingReason = null;
+        t.ringingSessionId = null;
+        out.shouldStopAlarm = true;
+      }
+      return out;
+    }
+
     const suppressedByStop =
       (remoteRingId && remoteRingId === mergedStoppedId) ||
       (mergedStoppedAt && remoteUpdated <= mergedStoppedAt && remoteRinging);
