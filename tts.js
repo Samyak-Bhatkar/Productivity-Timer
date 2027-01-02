@@ -265,6 +265,84 @@
       }
     }
 
+    function hasServerProxy() {
+      return Boolean(
+        typeof window !== 'undefined' &&
+        window.GDCloudTTS &&
+        typeof window.GDCloudTTS.isSignedIn === 'function' &&
+        window.GDCloudTTS.isSignedIn()
+      );
+    }
+
+    async function fetchFromServerProxy(cleanQuote, presetId) {
+      if (!fetchFn || !hasServerProxy()) return { ok: false, reason: 'no_auth' };
+      if (Date.now() < rateLimitedUntil) return { ok: false, reason: 'rate_limited' };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return { ok: false, reason: 'offline' };
+      }
+
+      const idToken = await window.GDCloudTTS.getIdToken();
+      if (!idToken) return { ok: false, reason: 'no_auth' };
+
+      const preset = getPreset(presetId);
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      activeAbort = ac;
+      let timer = null;
+      if (ac) {
+        timer = setTimeout(() => {
+          try { ac.abort(); } catch (_) {}
+        }, timeoutMs);
+      }
+
+      try {
+        const res = await fetchFn('/api/tts', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            text: cleanQuote,
+            voiceName: preset.voiceName,
+          }),
+          signal: ac ? ac.signal : undefined,
+        });
+        if (res.status === 429) {
+          rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+          return { ok: false, status: 429, reason: 'rate_limited' };
+        }
+        if (res.status === 401 || res.status === 403 || res.status === 503) {
+          return { ok: false, status: res.status, reason: 'auth_error' };
+        }
+        if (!res.ok) {
+          return { ok: false, status: res.status, reason: 'http_error' };
+        }
+        const json = await res.json();
+        if (!json || !json.data) return { ok: false, reason: 'bad_audio_payload' };
+        return {
+          ok: true,
+          clip: {
+            data: json.data,
+            mimeType: typeof json.mimeType === 'string' && json.mimeType ? json.mimeType : 'audio/wav',
+          },
+        };
+      } catch (err) {
+        const isAbort = err && (err.name === 'AbortError' || String(err).includes('abort'));
+        return { ok: false, reason: isAbort ? 'timeout' : 'network_error' };
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+        if (activeAbort === ac) activeAbort = null;
+      }
+    }
+
+    async function fetchAudio(cleanQuote, presetId, apiKey) {
+      if (hasServerProxy()) {
+        const proxyRes = await fetchFromServerProxy(cleanQuote, presetId);
+        if (proxyRes.ok || !apiKey) return proxyRes;
+      }
+      return fetchFromGemini(cleanQuote, presetId, apiKey);
+    }
+
     async function speakNow({ quote, presetId, volume = 0.7, deviceSpeakFn }) {
       const cleanQuote = stripEmojisLocal(quote);
       if (!cleanQuote) return { source: 'none', cleanQuote: '' };
@@ -272,7 +350,7 @@
       const preset = getPreset(presetId);
       const apiKey = getApiKey();
 
-      if (!preset.voiceName || !apiKey) {
+      if (!preset.voiceName || (!apiKey && !hasServerProxy())) {
         if (typeof deviceSpeakFn === 'function') deviceSpeakFn(cleanQuote);
         return { source: 'device', cleanQuote };
       }
@@ -288,7 +366,7 @@
         }
       }
 
-      const apiRes = await fetchFromGemini(cleanQuote, preset.id, apiKey);
+      const apiRes = await fetchAudio(cleanQuote, preset.id, apiKey);
       if (apiRes.ok && apiRes.clip) {
         await cache.set(key, apiRes.clip);
         try {
@@ -319,7 +397,7 @@
     async function precacheQuotes(quotes, presetId) {
       const preset = getPreset(presetId);
       const apiKey = getApiKey();
-      if (!preset.voiceName || !apiKey || !Array.isArray(quotes) || quotes.length === 0) return { cached: 0, stopped: false };
+      if (!preset.voiceName || (!apiKey && !hasServerProxy()) || !Array.isArray(quotes) || quotes.length === 0) return { cached: 0, stopped: false };
       if (Date.now() < rateLimitedUntil) return { cached: 0, stopped: true, reason: 'rate_limited' };
 
       const myRun = ++precacheRunId;
@@ -332,7 +410,7 @@
         const key = makeCacheKey(preset.id, cleanQuote);
         const existing = await cache.get(key);
         if (existing && existing.data) continue;
-        const apiRes = await fetchFromGemini(cleanQuote, preset.id, apiKey);
+        const apiRes = await fetchAudio(cleanQuote, preset.id, apiKey);
         if (!apiRes.ok) {
           if (apiRes.reason === 'rate_limited' || apiRes.reason === 'auth_error' || apiRes.reason === 'offline') {
             return { cached: cachedCount, stopped: true, reason: apiRes.reason };
@@ -351,6 +429,7 @@
       TTS_ENDPOINT,
       getApiKey,
       setApiKey,
+      hasServerProxy,
       stripEmojis: stripEmojisLocal,
       makeCacheKey,
       buildRequestBody,

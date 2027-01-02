@@ -1397,7 +1397,7 @@
         stopSpeakingQuote();
         applyPatch({ voicePresets: checkedIds, voicePreset: checkedIds[0] });
         const id = e.target.getAttribute('data-voice-preset');
-        if (e.target.checked && tts && id !== 'device' && tts.getApiKey()) {
+        if (e.target.checked && tts && id !== 'device' && (tts.getApiKey() || (tts.hasServerProxy && tts.hasServerProxy()))) {
           tts.precacheQuotes(state.settings.quotes, id);
         }
       });
@@ -1413,12 +1413,15 @@
         if (statusEl && chosen) {
           const meta = C.VOICE_PRESETS && C.VOICE_PRESETS[chosen];
           const label = meta ? meta.label : chosen;
-          const hasGemini = chosen !== 'device' && tts && tts.getApiKey();
+          const hasGemini =
+            chosen !== 'device' &&
+            tts &&
+            (tts.getApiKey() || (tts.hasServerProxy && tts.hasServerProxy()));
           statusEl.textContent = hasGemini
             ? `Previewing ${label}`
             : chosen === 'device'
               ? 'Previewing Device voice'
-              : `No API key saved — using Device voice instead of ${label}.`;
+              : `Sign in or add an API key — using Device voice instead of ${label}.`;
         }
       });
     }
@@ -1525,7 +1528,7 @@
         persist(true);
         renderQuotesList();
         renderDial();
-        if (tts && tts.getApiKey()) {
+        if (tts && (tts.getApiKey() || (tts.hasServerProxy && tts.hasServerProxy()))) {
           for (const id of getSelectedVoicePresets()) {
             if (id !== 'device') tts.precacheQuotes([text], id);
           }

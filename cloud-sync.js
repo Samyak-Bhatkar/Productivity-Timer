@@ -363,6 +363,20 @@ window.GDCloudPush = {
   },
 };
 
+window.GDCloudTTS = {
+  isSignedIn() {
+    return Boolean(currentUser);
+  },
+  async getIdToken() {
+    if (!currentUser) return null;
+    try {
+      return await currentUser.getIdToken();
+    } catch (_) {
+      return null;
+    }
+  },
+};
+
 window.__GD_ON_PERSIST__ = (state, opts) => {
   scheduleUpload();
   if (!opts || opts.syncTimer !== false) {
